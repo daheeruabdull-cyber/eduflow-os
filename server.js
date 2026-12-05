@@ -10,7 +10,9 @@ const db = require('./db');
 
 const app = express();
 const PORT = process.env.PORT || 8000;
-const JWT_SECRET = process.env.JWT_SECRET || 'eduflow_saas_secret_key_12345';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) { console.error('FATAL: JWT_SECRET environment variable is required.'); process.exit(1); }
+const SUPERADMIN_PASSWORD = process.env.SUPERADMIN_PASSWORD;
 
 // 1. SECURITY LAYER: Helmet HTTP Security Headers
 app.use(helmet({
@@ -52,6 +54,13 @@ app.use((req, res, next) => {
   next();
 });
 
+// Serve only public web assets, never the database or server code.
+// express.static on the repo root previously exposed db.json and eduflow.db.
+app.use((req, res, next) => {
+  const blocked = ['/db.json', '/eduflow.db', '/server.js', '/db.js', '/package.json', '/package-lock.json'];
+  if (blocked.includes(req.path)) return res.status(404).send('Not found');
+  next();
+});
 app.use(express.static(path.join(__dirname)));
 
 // Explicit Static Page Route Handlers
@@ -92,6 +101,22 @@ function requireRole(allowedRoles) {
   };
 }
 
+// Tenant helpers: the tenant is taken ONLY from the verified JWT.
+// A client-supplied schoolId is honoured ONLY for superadmin, and only
+// when it is explicitly passed. Everyone else is locked to their own tenant.
+function tenantIdFromUser(req) {
+  return (req.user && (req.user.schoolId || req.user.school_id)) || null;
+}
+function resolveTenant(req, requested) {
+  if (req.user && req.user.role === 'superadmin') return requested || null;
+  return tenantIdFromUser(req);
+}
+function requireTenant(req, res) {
+  const t = tenantIdFromUser(req);
+  if (!t) { res.status(403).json({ success: false, message: 'Tenant required.' }); return null; }
+  return t;
+}
+
 // ==================== AUTHENTICATION ENDPOINTS ====================
 
 // Unified single sign-in gateway handler
@@ -108,7 +133,7 @@ function handleUnifiedLogin(req, res) {
   const inputPassword = String(password || '').trim();
 
   // 1. SaaS Super-Admin Gateway
-  if ((cleanIdLower === 'daheeru' || cleanIdLower === 'superadmin') && (inputPassword === 'Katagum99?' || inputPassword === process.env.SUPERADMIN_PASSWORD)) {
+  if ((cleanIdLower === 'daheeru' || cleanIdLower === 'superadmin') && SUPERADMIN_PASSWORD && inputPassword === SUPERADMIN_PASSWORD) {
     const token = jwt.sign({ id: 'daheeru', role: 'superadmin', name: 'Daheeru' }, JWT_SECRET, { expiresIn: '8h' });
     return res.status(200).json({
       success: true,
@@ -208,8 +233,13 @@ function handleUnifiedLogin(req, res) {
   }
 
   // 5. Teacher (Form Master) Legacy Authentication against DB
-  const teacherQuery = db.prepare("SELECT * FROM teachers WHERE LOWER(email) = ? OR LOWER(id) = ?");
-  const teacher = teacherQuery.get(cleanIdLower, cleanIdLower);
+  // Legacy teachers rows have no password column in the production schema,
+  // so a missing password must fail closed, never crash the login (500).
+  let teacher = null;
+  try {
+    const teacherQuery = db.prepare("SELECT * FROM teachers WHERE LOWER(email) = ? OR LOWER(id) = ?");
+    teacher = teacherQuery.get(cleanIdLower, cleanIdLower);
+  } catch (e) { teacher = null; }
   if (teacher) {
     const isTeacherPassValid = bcrypt.compareSync(inputPassword, teacher.password || '');
     if (isTeacherPassValid) {
@@ -227,10 +257,15 @@ function handleUnifiedLogin(req, res) {
   }
 
   // 6. Student Portal Legacy Authentication against DB
-  const studentQuery = db.prepare("SELECT * FROM students WHERE LOWER(id) = ? OR LOWER(roll) = ? OR LOWER(rollNumber) = ?");
-  const student = studentQuery.get(cleanIdLower, cleanIdLower, cleanIdLower);
+  // The students table has no rollNumber/password columns in the
+  // production schema; a missing password must fail closed, never 500.
+  let student = null;
+  try {
+    const studentQuery = db.prepare("SELECT * FROM students WHERE LOWER(id) = ? OR LOWER(roll) = ?");
+    student = studentQuery.get(cleanIdLower, cleanIdLower);
+  } catch (e) { student = null; }
   if (student) {
-    const isStudentPassValid = student.password ? bcrypt.compareSync(inputPassword, student.password) : true;
+    const isStudentPassValid = student.password ? bcrypt.compareSync(inputPassword, student.password) : false;
     if (isStudentPassValid) {
       const token = jwt.sign({ id: student.id, role: 'student', schoolId: student.schoolId }, JWT_SECRET, { expiresIn: '4h' });
       return res.status(200).json({
@@ -316,8 +351,14 @@ function handlePrincipalCreateUser(req, res) {
     }
   }
 
+  if (!req.user) return res.status(401).json({ success: false, message: 'Authentication required.' });
+  if (roleInput === 'superadmin') return res.status(403).json({ success: false, message: 'Cannot create a superadmin account via this endpoint.' });
+  if ((normRole === 'principal' || normRole === 'admin') && req.user.role !== 'superadmin') {
+    return res.status(403).json({ success: false, message: 'Only a superadmin can create a principal account.' });
+  }
   const cleanUsername = userInput.toLowerCase();
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || schoolId || school_id || 'school_demo';
+  const activeSchoolId = resolveTenant(req, schoolId || school_id);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required.' });
 
   // 3. Single-Pass Password Hashing
   const hashedPassword = bcrypt.hashSync(passInput, 10);
@@ -445,22 +486,16 @@ function handlePrincipalCreateUser(req, res) {
 }
 
 app.post('/api/principal/create-user', authenticateToken, requireRole(['principal', 'admin', 'superadmin']), handlePrincipalCreateUser);
-app.post('/api/principal/create-account', handlePrincipalCreateUser);
-app.post('/api/users/create', handlePrincipalCreateUser);
+// NOTE: the old unauthenticated aliases /api/principal/create-account and
+// /api/users/create were removed: they allowed anyone to create a principal
+// for any tenant. Frontend must use /api/principal/create-user with a token.
 
 // ==================== UNIFIED BULK STUDENT CSV IMPORT ENGINE ====================
-app.post(['/api/principal/students/bulk-import', '/api/principal/students/bulk-import-public'], (req, res) => {
-  // Extract token if passed, but do not block request if optional session token is present
-  let activeSchoolId = req.body.schoolId || 'school_demo';
-  const authHeader = req.headers['authorization'];
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    try {
-      const decoded = jwt.verify(authHeader.split(' ')[1], JWT_SECRET);
-      if (decoded && (decoded.schoolId || decoded.school_id)) {
-        activeSchoolId = decoded.schoolId || decoded.school_id;
-      }
-    } catch(e) {}
-  }
+app.post('/api/principal/students/bulk-import', authenticateToken, requireRole(['principal', 'admin', 'superadmin']), (req, res) => {
+  // Tenant comes only from the verified JWT (authenticateToken already ran).
+  // A superadmin may pass schoolId explicitly; anyone else is locked to theirs.
+  let activeSchoolId = resolveTenant(req, req.body.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required.' });
 
   const rawStudents = req.body.students || req.body.rows || (Array.isArray(req.body) ? req.body : []);
 
@@ -578,8 +613,9 @@ app.post(['/api/principal/students/bulk-import', '/api/principal/students/bulk-i
 // ==================== TUITION BILLING, DEBTOR TRACKING & RECEIPT APIS ====================
 
 // 1. Fee Structure Configurator Endpoint
-app.post('/api/finance/fee-structure', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.body.schoolId || 'school_demo';
+app.post('/api/finance/fee-structure', authenticateToken, requireRole(['principal', 'admin', 'superadmin']), (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.body.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   const { class_id, academic_session, term, fee_category, amount, is_compulsory } = req.body;
 
   if (!fee_category || !amount) {
@@ -599,8 +635,9 @@ app.post('/api/finance/fee-structure', (req, res) => {
   }
 });
 
-app.get('/api/finance/fee-structure', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.query.schoolId || 'school_demo';
+app.get('/api/finance/fee-structure', authenticateToken, (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.query.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   try {
     const rows = db.prepare("SELECT * FROM fee_structures WHERE school_id = ?").all(activeSchoolId);
     return res.json({ success: true, fee_structures: rows });
@@ -610,8 +647,9 @@ app.get('/api/finance/fee-structure', (req, res) => {
 });
 
 // 2. Batch Bill Generation Endpoint
-app.post('/api/finance/generate-term-invoices', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.body.schoolId || 'school_demo';
+app.post('/api/finance/generate-term-invoices', authenticateToken, requireRole(['principal', 'admin', 'superadmin']), (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.body.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   const session = req.body.academic_session || '2025/2026';
   const term = req.body.term || 'First Term';
   const targetClass = req.body.class_id;
@@ -665,8 +703,9 @@ app.post('/api/finance/generate-term-invoices', (req, res) => {
 });
 
 // 3. Record Payment Endpoint (Atomic SQL Transaction + Print Receipt Object)
-app.post('/api/finance/record-payment', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.body.schoolId || 'school_demo';
+app.post('/api/finance/record-payment', authenticateToken, requireRole(['principal', 'admin', 'superadmin']), (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.body.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   const cashierId = (req.user && req.user.username) || 'Bursar / Admin';
   const { invoice_id, amount_paid, payment_method, payment_reference, notes, payment_date } = req.body;
 
@@ -757,8 +796,9 @@ app.post('/api/finance/record-payment', (req, res) => {
 });
 
 // 4. Debtors Tracking API
-app.get('/api/finance/debtors', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.query.schoolId || 'school_demo';
+app.get('/api/finance/debtors', authenticateToken, (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.query.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   const filterClass = req.query.class;
   const minDebt = parseFloat(req.query.minDebt || 0);
 
@@ -784,8 +824,9 @@ app.get('/api/finance/debtors', (req, res) => {
 });
 
 // 5. Finance Overview Stats Endpoint
-app.get('/api/finance/overview-stats', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.query.schoolId || 'school_demo';
+app.get('/api/finance/overview-stats', authenticateToken, (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.query.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   try {
     const stats = db.prepare(`
       SELECT 
@@ -804,8 +845,9 @@ app.get('/api/finance/overview-stats', (req, res) => {
 });
 
 // 6. Student ID Cards Data Fetch API
-app.get('/api/students/id-cards', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.query.schoolId || 'school_demo';
+app.get('/api/students/id-cards', authenticateToken, (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.query.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   const filterClass = req.query.class;
   const rawStudentIds = req.query.studentIds;
 
@@ -897,8 +939,9 @@ app.get('/api/students/id-cards', (req, res) => {
 });
 
 // 6b. Principal School Profile Endpoint
-app.get('/api/principal/school-profile', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.query.schoolId || 'school_demo';
+app.get('/api/principal/school-profile', authenticateToken, (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.query.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   try {
     const sch = db.prepare("SELECT * FROM schools WHERE id = ?").get(activeSchoolId);
     let school_name = 'Eduflow International Academy';
@@ -947,8 +990,9 @@ app.get('/api/principal/school-profile', (req, res) => {
 });
 
 // 7. Targeted Debtor Broadcast Query Endpoint
-app.get('/api/finance/debtors/broadcast-targets', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.query.schoolId || 'school_demo';
+app.get('/api/finance/debtors/broadcast-targets', authenticateToken, (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.query.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   const filterClass = req.query.class;
   const minDebt = parseFloat(req.query.minDebt || 0);
 
@@ -1025,8 +1069,9 @@ app.get('/api/finance/debtors/broadcast-targets', (req, res) => {
 });
 
 // 8. Execute Debtor Reminder Broadcast & Delivery Audit Log
-app.post('/api/finance/debtors/send-broadcast', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.body.schoolId || 'school_demo';
+app.post('/api/finance/debtors/send-broadcast', authenticateToken, requireRole(['principal', 'admin', 'superadmin']), (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.body.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   const { targets, channel, message_template } = req.body;
 
   if (!Array.isArray(targets) || targets.length === 0) {
@@ -1096,8 +1141,9 @@ app.post('/api/finance/debtors/send-broadcast', (req, res) => {
 });
 
 // 9. Centralized School Dashboard Summary API
-app.get('/api/principal/dashboard-summary', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.query.schoolId || 'school_demo';
+app.get('/api/principal/dashboard-summary', authenticateToken, (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.query.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   try {
     const studentCount = db.prepare("SELECT COUNT(*) as cnt FROM students WHERE schoolId = ?").get(activeSchoolId).cnt || 0;
     const staffCount = db.prepare("SELECT COUNT(*) as cnt FROM teachers WHERE schoolId = ?").get(activeSchoolId).cnt || 0;
@@ -1131,8 +1177,9 @@ app.get('/api/principal/dashboard-summary', (req, res) => {
 });
 
 // 10. Fetch Centralized Classes Roster
-app.get('/api/classes', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.query.schoolId || 'school_demo';
+app.get('/api/classes', authenticateToken, (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.query.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   const defaultClasses = [
     { id: 'JSS 1', name: 'JSS 1', arms: ['Gold', 'Silver', 'Diamond'] },
     { id: 'JSS 2', name: 'JSS 2', arms: ['Gold', 'Silver', 'Diamond'] },
@@ -1152,8 +1199,9 @@ app.get('/api/classes', (req, res) => {
 });
 
 // 11. Fetch Centralized Staff Directory
-app.get('/api/staff', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.query.schoolId || 'school_demo';
+app.get('/api/staff', authenticateToken, (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.query.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   try {
     const staff = db.prepare("SELECT * FROM teachers WHERE schoolId = ?").all(activeSchoolId);
     return res.json({ success: true, staff });
@@ -1163,8 +1211,9 @@ app.get('/api/staff', (req, res) => {
 });
 
 // 12. Fetch Centralized Student Roster
-app.get('/api/students', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.query.schoolId || 'school_demo';
+app.get('/api/students', authenticateToken, (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.query.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   try {
     const students = db.prepare("SELECT * FROM students WHERE schoolId = ?").all(activeSchoolId);
     return res.json({ success: true, students: students || [] });
@@ -1174,8 +1223,9 @@ app.get('/api/students', (req, res) => {
 });
 
 // 12b. Strict Backend Principal Students Endpoint
-app.get('/api/principal/students', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.query.schoolId || 'school_demo';
+app.get('/api/principal/students', authenticateToken, (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.query.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   const filterClass = req.query.class_id || req.query.class;
 
   try {
@@ -1222,8 +1272,9 @@ app.get('/api/principal/students', (req, res) => {
 });
 
 // 12d. STUDENT SCORE & GRADE PERSISTENCE API
-app.post('/api/students/grades', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.body.schoolId || 'school_demo';
+app.post('/api/students/grades', authenticateToken, requireRole(['principal', 'admin', 'form_master', 'teacher', 'superadmin']), (req, res) => {
+  const activeSchoolId = resolveTenant(req, req.body.schoolId);
+  if (!activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required. Superadmin must pass schoolId.' });
   const { studentId, subject, ca, exam } = req.body;
 
   if (!studentId || !subject) {
@@ -1384,7 +1435,7 @@ app.post('/api/onboarding/complete', (req, res) => {
 // ==================== UNIFIED SUPERADMIN KYC & TENANT MANAGEMENT ENDPOINTS ====================
 
 // 1. GET /api/superadmin/tenants-kyc: Fetch all tenants & KYC status from SQLite DB
-app.get('/api/superadmin/tenants-kyc', (req, res) => {
+app.get('/api/superadmin/tenants-kyc', authenticateToken, requireRole(['superadmin']), (req, res) => {
   try {
     const schools = db.prepare("SELECT * FROM schools").all();
     console.log("[SUPERADMIN DB QUERY RESULTS] Fetching tenants list from SQLite database:", schools.length, "schools found.");
@@ -1417,7 +1468,7 @@ app.get('/api/superadmin/tenants-kyc', (req, res) => {
 });
 
 // 2. PATCH /api/superadmin/tenants/:id/approve-kyc: Approve or Reject KYC & Activate Campus
-app.patch('/api/superadmin/tenants/:id/approve-kyc', (req, res) => {
+app.patch('/api/superadmin/tenants/:id/approve-kyc', authenticateToken, requireRole(['superadmin']), (req, res) => {
   const { id } = req.params;
   const { action, rejectionReason } = req.body; // action: 'approve' | 'reject'
 
@@ -1456,7 +1507,7 @@ app.patch('/api/superadmin/tenants/:id/approve-kyc', (req, res) => {
         subStatus,
         'Free',
         'Premium Crest',
-        bcrypt.hashSync('admin123', 10),
+        bcrypt.hashSync(require('crypto').randomBytes(16).toString('hex'), 10),
         '',
         '',
         'Campus Address',
@@ -1507,7 +1558,7 @@ app.patch('/api/superadmin/tenants/:id/approve-kyc', (req, res) => {
 });
 
 // 3. POST /api/superadmin/tenants/:id/reset-password: Superadmin Reset School Admin Password
-app.post('/api/superadmin/tenants/:id/reset-password', (req, res) => {
+app.post('/api/superadmin/tenants/:id/reset-password', authenticateToken, requireRole(['superadmin']), (req, res) => {
   const { id } = req.params;
   const { newPassword } = req.body;
 
@@ -1538,7 +1589,7 @@ app.post('/api/superadmin/tenants/:id/reset-password', (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: `Password for "${school.name}" (Email: ${school.email}) updated successfully to: ${cleanPassword}`
+      message: `Password for "${school.name}" (Email: ${school.email}) updated successfully.`
     });
   } catch(err) {
     console.error("Error resetting school password:", err);
@@ -1635,6 +1686,8 @@ app.post('/api/v1/onboard/complete', (req, res) => {
   if (schoolName && adminEmail && password) {
     const slug = (schoolName || 'school').toLowerCase().replace(/[^\w]/g, '');
     const schoolId = `school_${slug}`;
+    const existing = db.prepare("SELECT id FROM schools WHERE LOWER(id) = ? OR LOWER(email) = ?").get(schoolId.toLowerCase(), adminEmail.toLowerCase());
+    if (existing) return res.status(409).json({ status: 'error', message: 'A school with this name or email already exists.' });
     const hashedPassword = bcrypt.hashSync(password, 10);
 
     const insertSchool = db.prepare(`
@@ -1696,7 +1749,7 @@ app.post('/api/inquiries', (req, res) => {
   }
 });
 
-app.get('/api/inquiries', (req, res) => {
+app.get('/api/inquiries', authenticateToken, requireRole(['superadmin']), (req, res) => {
   try {
     const rows = db.prepare("SELECT * FROM inquiries ORDER BY id DESC").all();
     return res.status(200).json({ status: 'success', inquiries: rows });
@@ -1705,7 +1758,7 @@ app.get('/api/inquiries', (req, res) => {
   }
 });
 
-app.delete('/api/inquiries/:id', (req, res) => {
+app.delete('/api/inquiries/:id', authenticateToken, requireRole(['superadmin']), (req, res) => {
   try {
     db.prepare("DELETE FROM inquiries WHERE id = ?").run(req.params.id);
     return res.status(200).json({ status: 'success', message: 'Inquiry deleted.' });
@@ -1717,9 +1770,12 @@ app.delete('/api/inquiries/:id', (req, res) => {
 // ==================== UNIVERSAL DATABASE REST APIS ====================
 
 // GET: Compiles all SQLite data into a single schema matching original db.json structures
-app.get('/api/db', (req, res) => {
-  const activeSchoolId = (req.user && (req.user.schoolId || req.user.school_id)) || req.query.schoolId;
-  const isSuperAdmin = (req.user && req.user.role === 'superadmin') || req.headers['x-superadmin'] === 'true' || (!activeSchoolId && req.query.superadmin === 'true');
+app.get('/api/db', authenticateToken, (req, res) => {
+  // Tenant comes only from the verified JWT. The old x-superadmin header
+  // and ?superadmin=true query bypass are removed.
+  const isSuperAdmin = req.user && req.user.role === 'superadmin';
+  const activeSchoolId = isSuperAdmin ? (req.query.schoolId || null) : tenantIdFromUser(req);
+  if (!isSuperAdmin && !activeSchoolId) return res.status(403).json({ success: false, message: 'Tenant required.' });
 
   try {
     const schools = isSuperAdmin ? db.prepare("SELECT * FROM schools").all() : (activeSchoolId ? db.prepare("SELECT * FROM schools WHERE LOWER(id) = LOWER(?)").all(activeSchoolId) : db.prepare("SELECT * FROM schools").all());
@@ -1759,10 +1815,23 @@ app.get('/api/db', (req, res) => {
 });
 
 // POST: Accepts a unified DB state object and syncs it back to SQLite tables
-app.post('/api/db', (req, res) => {
+app.post('/api/db', authenticateToken, requireRole(['principal', 'admin', 'superadmin']), (req, res) => {
   try {
     const newDB = req.body;
     if (!newDB) return res.status(400).json({ error: "Empty database payload." });
+    // Scope the sync to the caller's tenant. A non-superadmin may only
+    // sync their own school; items for other tenants are dropped, and
+    // deletes are limited to their own tenant (see below).
+    const isSuperAdmin = req.user.role === 'superadmin';
+    const syncTenant = isSuperAdmin ? null : tenantIdFromUser(req);
+    if (!isSuperAdmin && !syncTenant) return res.status(403).json({ success: false, message: 'Tenant required.' });
+    const inTenant = (item) => isSuperAdmin || !item || (item.schoolId || item.school_id) === syncTenant;
+    if (Array.isArray(newDB.schools)) newDB.schools = newDB.schools.filter((sch) => isSuperAdmin || sch.id === syncTenant);
+    if (Array.isArray(newDB.students)) newDB.students = newDB.students.filter(inTenant);
+    if (Array.isArray(newDB.payments)) newDB.payments = newDB.payments.filter(inTenant);
+    if (Array.isArray(newDB.teachers)) newDB.teachers = newDB.teachers.filter(inTenant);
+    if (Array.isArray(newDB.notifications)) newDB.notifications = newDB.notifications.filter(inTenant);
+    if (Array.isArray(newDB.parents)) newDB.parents = newDB.parents.filter(inTenant);
 
     // Sync Schools
     if (Array.isArray(newDB.schools)) {
@@ -1793,10 +1862,10 @@ app.post('/api/db', (req, res) => {
 
     // Sync Students
     if (Array.isArray(newDB.students)) {
-      db.exec("DELETE FROM students");
+      if (isSuperAdmin) db.exec("DELETE FROM students"); else db.prepare("DELETE FROM students WHERE schoolId = ?").run(syncTenant);
       const insertStudent = db.prepare(`
-        INSERT INTO students (id, schoolId, name, class, roll, grades, fees, password)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO students (id, schoolId, name, class, roll, grades, fees)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
       `);
       newDB.students.forEach(st => {
         let pwd = st.password || 'student123';
@@ -1804,9 +1873,11 @@ app.post('/api/db', (req, res) => {
           pwd = bcrypt.hashSync(pwd, 10);
         }
         const sRoll = (st.roll || `STU-${st.id}`).toLowerCase();
+        // Credentials live in the users table (synced below); the students
+        // table has no password column in the production schema.
         insertStudent.run(
-          st.id, st.schoolId || 'school_demo', st.name, st.class, st.roll || `STU-${st.id}`,
-          JSON.stringify(st.grades || {}), JSON.stringify(st.fees || {}), pwd
+          st.id, st.schoolId || syncTenant, st.name, st.class, st.roll || `STU-${st.id}`,
+          JSON.stringify(st.grades || {}), JSON.stringify(st.fees || {})
         );
 
         // Synchronize into unified `users` table
@@ -1823,19 +1894,19 @@ app.post('/api/db', (req, res) => {
 
     // Sync Attendance
     if (newDB.attendance) {
-      db.exec("DELETE FROM attendance");
+      if (isSuperAdmin) db.exec("DELETE FROM attendance"); else db.prepare("DELETE FROM attendance WHERE schoolId = ?").run(syncTenant);
       const insertAttendance = db.prepare(`
         INSERT INTO attendance (schoolId, date, records)
         VALUES (?, ?, ?)
       `);
       Object.keys(newDB.attendance).forEach(date => {
-        insertAttendance.run("school_demo", date, JSON.stringify(newDB.attendance[date]));
+        insertAttendance.run(syncTenant || "school_demo", date, JSON.stringify(newDB.attendance[date]));
       });
     }
 
     // Sync Payments
     if (Array.isArray(newDB.payments)) {
-      db.exec("DELETE FROM payments");
+      if (isSuperAdmin) db.exec("DELETE FROM payments"); else db.prepare("DELETE FROM payments WHERE schoolId = ?").run(syncTenant);
       const insertPayment = db.prepare(`
         INSERT INTO payments (id, schoolId, studentId, studentName, item, amount, date, reference, status)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1847,19 +1918,19 @@ app.post('/api/db', (req, res) => {
 
     // Sync Timetable
     if (newDB.timetable) {
-      db.exec("DELETE FROM timetable");
+      if (isSuperAdmin) db.exec("DELETE FROM timetable"); else db.prepare("DELETE FROM timetable WHERE schoolId = ?").run(syncTenant);
       const insertTimetable = db.prepare(`
         INSERT INTO timetable (schoolId, class, data)
         VALUES (?, ?, ?)
       `);
       Object.keys(newDB.timetable).forEach(cls => {
-        insertTimetable.run("school_demo", cls, JSON.stringify(newDB.timetable[cls]));
+        insertTimetable.run(syncTenant || "school_demo", cls, JSON.stringify(newDB.timetable[cls]));
       });
     }
 
     // Sync Notifications
     if (Array.isArray(newDB.notifications)) {
-      db.exec("DELETE FROM notifications");
+      if (isSuperAdmin) db.exec("DELETE FROM notifications"); else db.prepare("DELETE FROM notifications WHERE schoolId = ?").run(syncTenant);
       const insertNotification = db.prepare(`
         INSERT INTO notifications (id, schoolId, recipient, channel, destination, type, message, date, status)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1871,10 +1942,10 @@ app.post('/api/db', (req, res) => {
 
     // Sync Teachers
     if (Array.isArray(newDB.teachers)) {
-      db.exec("DELETE FROM teachers");
+      if (isSuperAdmin) db.exec("DELETE FROM teachers"); else db.prepare("DELETE FROM teachers WHERE schoolId = ?").run(syncTenant);
       const insertTeacher = db.prepare(`
-        INSERT INTO teachers (id, schoolId, name, email, subject, assignedClass, role, password)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO teachers (id, schoolId, name, email, subject, assignedClass, role)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
       `);
       newDB.teachers.forEach(t => {
         let pwd = t.password || 'password123';
@@ -1883,7 +1954,9 @@ app.post('/api/db', (req, res) => {
         }
         const tEmail = (t.email || `${t.id}@eduflow.ng`).toLowerCase();
         const tRole = (t.role === 'Form Master' || t.role === 'form_master') ? 'Form Master' : 'Teacher';
-        insertTeacher.run(t.id, t.schoolId || 'school_demo', t.name, tEmail, t.subject || 'General', t.assignedClass || 'SSS 1 Science', tRole, pwd);
+        // Credentials live in the users table (synced below); the teachers
+        // table has no password column in the production schema.
+        insertTeacher.run(t.id, t.schoolId || syncTenant, t.name, tEmail, t.subject || 'General', t.assignedClass || 'SSS 1 Science', tRole);
 
         // Synchronize into unified `users` table
         try {

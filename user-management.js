@@ -24,7 +24,7 @@ async function createUserAccountInDatabase(payload) {
   console.log(`[USER CREATION REQUEST] Dispatching account creation to /api/users/create:`, fullPayload);
 
   // 1. Real API Request Pipeline to Backend Server Database
-  const response = await fetch('/api/users/create', {
+  const response = await fetch('/api/principal/create-user', {
     method: 'POST',
     headers: headers,
     body: JSON.stringify(fullPayload)

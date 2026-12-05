@@ -137,8 +137,10 @@ function initSchema() {
       name TEXT,
       class TEXT,
       roll TEXT,
+      rollNumber TEXT,
       grades TEXT,
-      fees TEXT
+      fees TEXT,
+      password TEXT
     )
   `);
 
@@ -198,12 +200,14 @@ function initSchema() {
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS teachers (
-      email TEXT PRIMARY KEY,
+      id TEXT PRIMARY KEY,
+      schoolId TEXT,
       name TEXT,
-      password TEXT,
-      assignedClass TEXT,
+      email TEXT,
       subject TEXT,
-      schoolId TEXT
+      assignedClass TEXT,
+      role TEXT,
+      password TEXT
     )
   `);
 
@@ -299,6 +303,18 @@ function initSchema() {
     )
   `);
 }
+
+// Migration for DBs created with the older db.js schema (teachers had no
+// id/role, students had no password/rollNumber). Best-effort, ignore errors.
+try {
+  for (const sql of [
+    "ALTER TABLE students ADD COLUMN password TEXT",
+    "ALTER TABLE students ADD COLUMN rollNumber TEXT",
+    "ALTER TABLE teachers ADD COLUMN id TEXT",
+    "ALTER TABLE teachers ADD COLUMN role TEXT",
+    "ALTER TABLE teachers ADD COLUMN password TEXT",
+  ]) { try { db.exec(sql); } catch (e) {} }
+} catch (e) {}
 
 // 2. Pure Clean Production Database Initializer (Zero Demo Data)
 function seedDatabase() {

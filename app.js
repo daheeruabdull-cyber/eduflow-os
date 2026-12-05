@@ -8,6 +8,13 @@ if (typeof window === 'undefined') {
   window.fetch = async function(resource, init) {
     if (typeof resource === 'string' && resource.includes('/api/db')) {
       const method = (init && init.method) ? init.method.toUpperCase() : 'GET';
+      // Server now requires auth for /api/db: attach the stored JWT.
+      const _token = localStorage.getItem('eduflow_jwt_token') || localStorage.getItem('authToken');
+      if (_token) {
+        init = init || {};
+        init.headers = new Headers(init.headers || {});
+        if (!init.headers.has('Authorization')) init.headers.set('Authorization', 'Bearer ' + _token);
+      }
       
       if (method === 'POST') {
         try {

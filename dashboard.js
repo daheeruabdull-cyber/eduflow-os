@@ -5126,7 +5126,7 @@ function openAddTeacherModal() {
   renderMasterAccountsTable();
 
   // Async server persistence call to create-account API
-  fetch('/api/principal/create-account', {
+  fetch('/api/principal/create-user', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -5295,7 +5295,7 @@ function openStudentRegistrationModal() {
   state.db.students.push(newStudent);
 
   // Async server API call to register student account
-  fetch('/api/principal/create-account', {
+  fetch('/api/principal/create-user', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -5327,7 +5327,7 @@ function openStudentRegistrationModal() {
     }
 
     // Async server API call to register parent account
-    fetch('/api/principal/create-account', {
+    fetch('/api/principal/create-user', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -5377,7 +5377,7 @@ function openAddParentModal() {
   saveDBToLocalStorage();
 
   // Async server API call to register parent account
-  fetch('/api/principal/create-account', {
+  fetch('/api/principal/create-user', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -5671,7 +5671,7 @@ async function handlePrincipalUserCreation(event) {
   const activeSchoolId = localStorage.getItem('eduflow_school_id') || 'school_demo';
 
   try {
-    const res = await fetch('/api/principal/create-account', {
+    const res = await fetch('/api/principal/create-user', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
