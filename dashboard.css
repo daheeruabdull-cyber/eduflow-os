@@ -42,6 +42,48 @@
   --border-radius-lg: 16px;
   --border-radius-md: 10px;
   --border-radius-sm: 6px;
+
+  /* Accounts design tokens (Eduflow identity, tightened) */
+  --bg-card: #ffffff;
+  --accent-teal: #17B8A6;
+  --bg-dark-border: #cbd5e1;
+  --border-strong: #cbd5e1;
+  --text-strong: #0f172a;
+  --filter-track: rgba(18, 19, 42, 0.04);
+  --row-hover: rgba(18, 19, 42, 0.02);
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Type scale */
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-lg: 1rem;
+  --text-xl: 1.125rem;
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.6;
+
+  /* Role / status tints (match existing .super-badge-* hues) */
+  --role-principal-bg: rgba(91, 79, 224, 0.12);
+  --role-principal-text: #5B4FE0;
+  --role-teacher-bg: rgba(23, 184, 166, 0.12);
+  --role-teacher-text: #0d9488;
+  --role-form-master-bg: rgba(245, 158, 11, 0.12);
+  --role-form-master-text: #b45309;
+  --role-student-bg: rgba(100, 116, 139, 0.12);
+  --role-student-text: #475569;
+  --status-active-bg: rgba(23, 184, 166, 0.10);
+  --status-active-text: #0d9488;
+  --status-suspended-bg: rgba(239, 68, 68, 0.10);
+  --status-suspended-text: #dc2626;
 }
 
 body[data-theme="light"] {
@@ -53,6 +95,55 @@ body[data-theme="light"] {
   --text-secondary: #475569;
   --text-muted: #64748b;
   background-color: #f8fafc;
+}
+
+/* Dark theme: same brand violet/teal, dark surfaces, light text.
+   Applied via body[data-theme="dark"] (set by JS) and :root[data-theme="dark"]
+   (set by the pre-paint script in <head> so there is no light flash). */
+body[data-theme="dark"],
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-base: #0f172a;
+  --bg-surface: #1e293b;
+  --bg-card: #1e293b;
+  --bg-sidebar: #0b1120;
+  --border-color: #334155;
+  --border-strong: #475569;
+  --bg-dark-border: #334155;
+  --text-main: #f1f5f9;
+  --text-strong: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-darker: #e2e8f0;
+  --primary: #5B4FE0;
+  --primary-hover: #6d63f0;
+  --primary-light: rgba(91, 79, 224, 0.28);
+  --primary-glow: rgba(91, 79, 224, 0.35);
+  --accent: #17B8A6;
+  --accent-hover: #2dd4bf;
+  --accent-light: rgba(23, 184, 166, 0.16);
+  --success-light: rgba(23, 184, 166, 0.16);
+  --warning-light: rgba(245, 158, 11, 0.16);
+  --danger-light: rgba(239, 68, 68, 0.16);
+  --filter-track: rgba(255, 255, 255, 0.06);
+  --row-hover: rgba(255, 255, 255, 0.04);
+  --role-principal-bg: rgba(124, 111, 240, 0.25);
+  --role-principal-text: #a5b4fc;
+  --role-teacher-bg: rgba(45, 212, 191, 0.20);
+  --role-teacher-text: #5eead4;
+  --role-form-master-bg: rgba(251, 191, 36, 0.18);
+  --role-form-master-text: #fcd34d;
+  --role-student-bg: rgba(148, 163, 184, 0.20);
+  --role-student-text: #cbd5e1;
+  --status-active-bg: rgba(45, 212, 191, 0.18);
+  --status-active-text: #5eead4;
+  --status-suspended-bg: rgba(248, 113, 113, 0.18);
+  --status-suspended-text: #fca5a5;
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.45), 0 2px 4px -1px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.5), 0 4px 6px -2px rgba(0, 0, 0, 0.45);
+  --shadow-xl: 0 20px 25px -5px rgba(0, 0, 0, 0.55), 0 10px 10px -5px rgba(0, 0, 0, 0.5);
+  background-color: #0f172a;
 }
 
 /* Base Styles */
@@ -767,7 +858,7 @@ button, input, select, textarea {
 }
 
 .form-select, .form-input {
-  background: white;
+  background: var(--bg-surface);
   border: 1px solid var(--border-color);
   color: var(--text-main);
   padding: 10px 16px;
@@ -2884,3 +2975,350 @@ table.broadsheet-table th:first-child,
 }
 
 
+
+/* ==========================================================================
+   ACCOUNTS DESIGN SYSTEM — scoped to Accounts sections only
+   Sections: #sect-users, #sect-super-security (Master Accounts),
+   #credential-slip-modal-overlay. No global styles are changed here.
+   ========================================================================== */
+#sect-users .btn,
+#sect-super-security .btn,
+#credential-slip-modal-overlay .btn {
+  font-family: var(--font-family-body);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  line-height: var(--leading-tight);
+}
+.btn-teal {
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(23, 184, 166, 0.25);
+}
+.btn-teal:hover { background: var(--accent-hover); transform: translateY(-1px); }
+.btn-warning {
+  background: var(--warning);
+  color: #ffffff;
+}
+.btn-warning:hover { filter: brightness(1.05); transform: translateY(-1px); }
+
+.accounts-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-6);
+}
+.accounts-card + .accounts-card { margin-top: var(--space-8); }
+.accounts-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-5);
+}
+.accounts-card-head h3 {
+  font-size: var(--text-lg);
+  font-family: var(--font-family-title);
+  font-weight: 700;
+  color: var(--text-main);
+  margin: 0;
+  line-height: var(--leading-tight);
+  letter-spacing: -0.01em;
+}
+.accounts-card-head p {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  margin: var(--space-1) 0 0;
+  line-height: var(--leading-normal);
+}
+.accounts-eyebrow {
+  display: block;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--primary);
+  margin-bottom: var(--space-2);
+}
+.accounts-head-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+
+/* Form */
+.accounts-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+.accounts-field { display: flex; flex-direction: column; min-width: 0; }
+.accounts-field label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-main);
+  margin-bottom: var(--space-2);
+  display: block;
+  line-height: var(--leading-tight);
+}
+.accounts-field .form-input,
+.accounts-field .form-select {
+  width: 100%;
+  min-height: 44px;
+  font-size: var(--text-base);
+  font-weight: 500;
+  padding: 10px var(--space-4);
+  border-radius: var(--border-radius-md);
+}
+.accounts-field .form-input:focus,
+.accounts-field .form-select:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-glow);
+  outline: none;
+}
+.accounts-input-row { display: flex; gap: var(--space-2); align-items: stretch; }
+.accounts-input-row .form-input { flex: 1; min-width: 0; }
+.accounts-input-row .btn { flex-shrink: 0; min-height: 44px; padding: 6px 12px; font-size: var(--text-xs); }
+.accounts-submit-wrap {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-3);
+}
+.accounts-submit-wrap .btn { padding: 12px var(--space-6); font-size: var(--text-base); }
+
+/* Filter tabs */
+.accounts-filter-tabs {
+  display: flex;
+  gap: 6px;
+  background: var(--filter-track);
+  padding: 4px;
+  border-radius: var(--border-radius-md);
+  flex-wrap: wrap;
+}
+.accounts-filter-tabs .btn {
+  padding: 6px 12px;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  min-height: 32px;
+}
+.accounts-filter-tabs .btn.active-filter-tab {
+  background: var(--bg-card);
+  color: var(--primary);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Tables */
+.accounts-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.accounts-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: var(--text-sm);
+  min-width: 820px;
+}
+.accounts-table thead th {
+  padding: var(--space-3) 10px;
+  font-family: var(--font-family-title);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  border-bottom: 2px solid var(--primary);
+  white-space: nowrap;
+  text-align: left;
+}
+.accounts-table tbody td {
+  padding: 12px 10px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-color);
+  vertical-align: middle;
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+.accounts-table tbody tr:hover { background: var(--row-hover); }
+.accounts-table tbody td:first-child { font-weight: 600; color: var(--text-main); }
+.accounts-table .accounts-id { font-family: var(--font-family-mono); color: var(--text-muted); font-size: var(--text-sm); }
+.accounts-table .accounts-email { font-family: var(--font-family-mono); font-size: var(--text-sm); }
+.accounts-table .accounts-actions-cell { text-align: right; white-space: nowrap; }
+.accounts-table .accounts-actions-cell .btn {
+  font-size: 0.7rem;
+  padding: 6px 10px;
+  min-height: 32px;
+  margin-left: 4px;
+}
+.accounts-table .accounts-actions-cell .btn:first-child { margin-left: 0; }
+
+/* Role / status pills — Sora, consistent size, no mono */
+.role-pill, .status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-family: var(--font-family-body);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: var(--leading-tight);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.role-pill.role-principal { background: var(--role-principal-bg); color: var(--role-principal-text); }
+.role-pill.role-teacher { background: var(--role-teacher-bg); color: var(--role-teacher-text); }
+.role-pill.role-form-master { background: var(--role-form-master-bg); color: var(--role-form-master-text); }
+.role-pill.role-student { background: var(--role-student-bg); color: var(--role-student-text); }
+.status-pill.status-active { background: var(--status-active-bg); color: var(--status-active-text); }
+.status-pill.status-suspended { background: var(--status-suspended-bg); color: var(--status-suspended-text); }
+.status-pill.status-suspended::before {
+  content: "";
+  width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor;
+  margin-right: 6px;
+}
+.status-pill.status-active::before {
+  content: "";
+  width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor;
+  margin-right: 6px;
+}
+/* Keep legacy .badge inside Accounts tables on the same system */
+.accounts-table .badge {
+  font-family: var(--font-family-body);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  padding: 4px 10px;
+}
+
+/* Initials avatar + name cell */
+.accounts-name-cell { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.accounts-avatar {
+  width: 32px; height: 32px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  font-family: var(--font-family-body); font-size: var(--text-xs); font-weight: 700; line-height: 1;
+}
+.accounts-avatar.avatar-principal { background: var(--role-principal-bg); color: var(--role-principal-text); }
+.accounts-avatar.avatar-teacher { background: var(--role-teacher-bg); color: var(--role-teacher-text); }
+.accounts-avatar.avatar-form-master { background: var(--role-form-master-bg); color: var(--role-form-master-text); }
+.accounts-avatar.avatar-student { background: var(--role-student-bg); color: var(--role-student-text); }
+
+/* Last login / created cells */
+.accounts-last-login, .accounts-created { white-space: nowrap; font-size: var(--text-sm); color: var(--text-secondary); }
+
+/* Search, sort and filter groups */
+.accounts-filter-groups { display: flex; flex-direction: column; gap: var(--space-2); align-items: flex-end; }
+.accounts-search-row { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; }
+.accounts-search-input { min-width: 220px; min-height: 36px; font-size: var(--text-sm); padding: 8px 12px; }
+.accounts-sort-select { min-height: 36px; font-size: var(--text-sm); padding: 8px 12px; }
+
+/* Password strength meter (Provision form; display only) */
+.accounts-password-meter { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--space-2); }
+.accounts-password-meter-track { flex: 1; height: 6px; background: var(--border-color); border-radius: 999px; overflow: hidden; }
+.accounts-password-meter-bar { height: 100%; width: 0; background: var(--danger); border-radius: 999px; transition: width 0.2s ease, background-color 0.2s ease; }
+.accounts-password-meter-label { font-size: var(--text-xs); font-weight: 700; color: var(--text-secondary); white-space: nowrap; }
+.accounts-password-meter.weak .accounts-password-meter-bar { background: #dc2626; }
+.accounts-password-meter.fair .accounts-password-meter-bar { background: #d97706; }
+.accounts-password-meter.strong .accounts-password-meter-bar { background: #0d9488; }
+
+/* Edit modal */
+.accounts-modal-subtitle { font-size: var(--text-sm); color: var(--text-secondary); margin: 0 0 var(--space-4); }
+.accounts-form-grid-single { grid-template-columns: minmax(0, 1fr); }
+.accounts-submit-wrap { gap: var(--space-2); }
+
+/* Focus visibility inside Accounts */
+#sect-users :focus-visible,
+#sect-super-security :focus-visible,
+#credential-slip-modal-overlay :focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Credential slip */
+.credential-slip { max-width: 480px; width: 100%; background: var(--bg-card); border-radius: var(--border-radius-lg); padding: var(--space-6); color: var(--text-main); box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3); }
+.credential-slip-head { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-color); padding-bottom: var(--space-3); margin-bottom: var(--space-4); }
+.credential-slip-head h4, .credential-slip-title { font-weight: 800; font-size: var(--text-lg); color: var(--primary); margin: 0; line-height: var(--leading-tight); }
+.credential-slip-close { background: none; border: none; font-size: 1.4rem; font-weight: 700; cursor: pointer; color: var(--text-muted); line-height: 1; padding: 4px 8px; }
+.credential-slip-body { background: var(--bg-base); border: 1px dashed var(--border-strong); border-radius: var(--border-radius-md); padding: var(--space-5); margin-bottom: var(--space-5); }
+.credential-slip-body h4 { margin: 0; font-size: var(--text-lg); color: var(--text-strong); text-align: center; }
+.credential-slip-body .credential-slip-sub { margin: 4px 0 0; font-size: var(--text-xs); color: var(--text-muted); text-align: center; }
+.credential-slip-row { display: flex; justify-content: space-between; gap: var(--space-4); font-size: var(--text-base); }
+.credential-slip-row + .credential-slip-row { margin-top: 10px; }
+.credential-slip-row span { color: var(--text-muted); flex-shrink: 0; }
+.credential-slip-row strong { color: var(--text-strong); text-align: right; font-weight: 700; }
+.credential-slip-row .slip-role { color: var(--primary); }
+.credential-slip-row .slip-username { color: var(--role-teacher-text); font-family: var(--font-family-mono); }
+.credential-slip-row .slip-password { color: var(--danger); font-family: var(--font-family-mono); }
+.credential-slip-actions { display: flex; gap: 10px; }
+.credential-slip-actions .btn { flex: 1; font-weight: 700; font-size: var(--text-sm); }
+
+/* Accounts responsive — scoped, verified at 1440 / 1024 / 768 / 390px */
+@media (max-width: 1024px) {
+  .accounts-card { padding: var(--space-5); }
+  .accounts-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 768px) {
+  .accounts-card { padding: var(--space-5) var(--space-4); }
+  .accounts-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .accounts-card-head { flex-direction: column; align-items: stretch; }
+  .accounts-head-actions { width: 100%; }
+  .accounts-head-actions .btn { flex: 1; }
+  .accounts-filter-tabs { width: 100%; }
+  .accounts-filter-groups { width: 100%; align-items: stretch; }
+  .accounts-search-row { flex-direction: column; }
+  .accounts-search-input, .accounts-sort-select { width: 100%; }
+  .accounts-submit-wrap .btn { width: 100%; }
+  .credential-slip { padding: var(--space-5) var(--space-4); }
+  .credential-slip-actions { flex-direction: column; }
+  .credential-slip-actions .btn { width: 100%; }
+}
+@media (max-width: 390px) {
+  .accounts-card { padding: var(--space-4) var(--space-3); }
+  .accounts-input-row { flex-wrap: wrap; }
+  .accounts-input-row .btn { flex: 1 1 auto; }
+  .accounts-table { min-width: 640px; }
+}
+
+/* Light / Dark theme choice (header + Accounts) */
+.theme-switch {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  background: var(--filter-track);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  padding: 3px;
+}
+.theme-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 12px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-family-body);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1;
+}
+.theme-switch button svg { width: 14px; height: 14px; flex-shrink: 0; }
+.theme-switch button[aria-pressed="true"] {
+  background: var(--bg-card);
+  color: var(--primary);
+  box-shadow: var(--shadow-sm);
+}
+.theme-switch button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.theme-switch--compact button { min-height: 28px; padding: 4px 10px; }
+
+/* Dark-mode fixes for components that hard-code a white surface */
+body[data-theme="dark"] .modal-card,
+body[data-theme="dark"] .payment-modal { background: var(--bg-card); color: var(--text-main); }
+body[data-theme="dark"] .form-select option,
+body[data-theme="dark"] .form-input option { background: var(--bg-surface); color: var(--text-main); }
+body[data-theme="dark"] .super-table th { background: rgba(255, 255, 255, 0.04) !important; }
+body[data-theme="dark"] .super-table tr:hover { background: rgba(255, 255, 255, 0.03) !important; }
+body[data-theme="dark"] .custom-table tr:hover { background: rgba(255, 255, 255, 0.03); }

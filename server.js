@@ -117,6 +117,29 @@ function requireTenant(req, res) {
   return t;
 }
 
+// Record a successful login time on a users-table row. Never blocks login:
+// a bookkeeping failure is swallowed, and an UPDATE matching no row is a
+// harmless no-op (e.g. legacy accounts with no users row yet).
+function recordUserLogin(userId) {
+  if (!userId) return;
+  try {
+    db.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").run(new Date().toISOString(), userId);
+  } catch (e) { /* login must not fail because last-login bookkeeping failed */ }
+}
+// Find a users row by any of the caller's own identifiers (username/email/id)
+// and record its login time. allowedRoles, when given, restricts which rows
+// may be touched (used for the school-principal legacy login).
+function recordLoginForIdentifiers(identifiers, allowedRoles) {
+  for (const ident of identifiers || []) {
+    if (!ident) continue;
+    try {
+      const key = String(ident).toLowerCase();
+      const row = db.prepare("SELECT * FROM users WHERE LOWER(username) = ? OR LOWER(email) = ? OR LOWER(id) = ?").get(key, key, key);
+      if (row && (!allowedRoles || allowedRoles.includes(row.role))) { recordUserLogin(row.id); return; }
+    } catch (e) {}
+  }
+}
+
 // ==================== AUTHENTICATION ENDPOINTS ====================
 
 // Unified single sign-in gateway handler
@@ -166,6 +189,7 @@ function handleUnifiedLogin(req, res) {
 
       const isPasswordValid = bcrypt.compareSync(inputPassword, user.password_hash);
       if (isPasswordValid) {
+        recordUserLogin(user.id);
         const token = jwt.sign(
           { id: user.id, school_id: user.school_id, schoolId: user.school_id, role: user.role, full_name: user.full_name, email: user.email },
           JWT_SECRET,
@@ -193,6 +217,7 @@ function handleUnifiedLogin(req, res) {
   if (school) {
     const isPasswordValid = bcrypt.compareSync(inputPassword, school.password);
     if (isPasswordValid) {
+      recordLoginForIdentifiers([school.email], ['principal', 'admin']);
       if (school.kycStatus === 'Rejected') {
         return res.status(403).json({
           success: false,
@@ -243,6 +268,7 @@ function handleUnifiedLogin(req, res) {
   if (teacher) {
     const isTeacherPassValid = bcrypt.compareSync(inputPassword, teacher.password || '');
     if (isTeacherPassValid) {
+      recordLoginForIdentifiers([teacher.email, teacher.id]);
       const tRole = (teacher.role === 'Form Master' || teacher.role === 'form_master') ? 'form_master' : 'teacher';
       const token = jwt.sign({ id: teacher.id, role: tRole, schoolId: teacher.schoolId, email: teacher.email }, JWT_SECRET, { expiresIn: '4h' });
       return res.status(200).json({
@@ -267,6 +293,7 @@ function handleUnifiedLogin(req, res) {
   if (student) {
     const isStudentPassValid = student.password ? bcrypt.compareSync(inputPassword, student.password) : false;
     if (isStudentPassValid) {
+      recordLoginForIdentifiers([student.roll, String(student.id)]);
       const token = jwt.sign({ id: student.id, role: 'student', schoolId: student.schoolId }, JWT_SECRET, { expiresIn: '4h' });
       return res.status(200).json({
         success: true,
@@ -486,6 +513,158 @@ function handlePrincipalCreateUser(req, res) {
 }
 
 app.post('/api/principal/create-user', authenticateToken, requireRole(['principal', 'admin', 'superadmin']), handlePrincipalCreateUser);
+
+// PATCH: Edit a login account in place — role, assigned class and subjects.
+// Username / id can never be changed here, so no collision is possible.
+// Same tenant scoping and privilege checks as the status endpoint.
+app.patch('/api/users/:id', authenticateToken, requireRole(['principal', 'admin', 'superadmin']), (req, res) => {
+  const lookup = String(req.params.id || '').toLowerCase();
+  let target = null;
+  try {
+    target = db.prepare("SELECT * FROM users WHERE LOWER(username) = ? OR LOWER(email) = ? OR LOWER(id) = ?").get(lookup, lookup, lookup);
+  } catch (e) { target = null; }
+  if (!target) return res.status(404).json({ success: false, message: 'User account not found.' });
+  if (req.user.role !== 'superadmin') {
+    const tenant = tenantIdFromUser(req);
+    if (!tenant || (target.school_id || '') !== tenant) {
+      return res.status(403).json({ success: false, message: 'You can only change accounts in your own school.' });
+    }
+  }
+  const callerIds = [req.user.id, req.user.username, req.user.email].filter(Boolean).map(v => String(v).toLowerCase());
+  const targetIds = [target.id, target.username, target.email].filter(Boolean).map(v => String(v).toLowerCase());
+  const isSelf = callerIds.some(id => targetIds.includes(id));
+  if (target.role === 'superadmin') {
+    return res.status(403).json({ success: false, message: 'Superadmin accounts cannot be changed here.' });
+  }
+
+  // Role: same normalisation / validation as account creation.
+  const validRoles = ['principal', 'admin', 'form_master', 'teacher', 'student', 'parent'];
+  let newRole = target.role;
+  if (req.body && req.body.role !== undefined && req.body.role !== null && String(req.body.role).trim() !== '') {
+    let normRole = String(req.body.role).trim().toLowerCase().replace(/\s+/g, '_');
+    if (normRole === 'admin') normRole = 'principal';
+    if (normRole === 'superadmin') return res.status(403).json({ success: false, message: 'Cannot create a superadmin account via this endpoint.' });
+    if (!validRoles.includes(normRole)) return res.status(400).json({ success: false, message: `Invalid role specified. Must be one of: ${validRoles.join(', ')}` });
+    if ((normRole === 'principal' || normRole === 'admin') && req.user.role !== 'superadmin') {
+      return res.status(403).json({ success: false, message: 'Only a superadmin can assign a principal account.' });
+    }
+    if (isSelf && normRole !== target.role) {
+      return res.status(403).json({ success: false, message: 'You cannot change your own role.' });
+    }
+    newRole = normRole;
+  }
+
+  // Existing assignment, for defaults when only some fields are supplied.
+  let existingAssign = null;
+  try {
+    existingAssign = db.prepare("SELECT * FROM assignments WHERE user_id = ? ORDER BY id DESC").get(target.id);
+  } catch (e) { existingAssign = null; }
+  const parseList = (v) => {
+    if (v === undefined || v === null || v === '') return null;
+    if (Array.isArray(v)) return v;
+    try { const p = JSON.parse(v); if (Array.isArray(p)) return p; } catch (e) {}
+    return String(v).split(',').map(s => s.trim()).filter(Boolean);
+  };
+  const body = req.body || {};
+  const newSubjects = parseList(body.assigned_subjects ?? body.subjectsAssigned ?? body.subject);
+  const newClasses = parseList(body.assigned_classes ?? body.classAssigned ?? body.assigned_class);
+  const newClassId = body.assigned_class_id ?? body.class_id ?? (newClasses && newClasses[0]) ?? null;
+  const oldSubjects = existingAssign ? parseList(existingAssign.assigned_subjects) : null;
+  const oldClasses = existingAssign ? parseList(existingAssign.assigned_classes) : null;
+  const effSubjects = newSubjects || oldSubjects;
+  const effClasses = newClasses || oldClasses;
+  const effClassId = newClassId || (existingAssign ? existingAssign.assigned_class_id : null) || (effClasses && effClasses[0]) || null;
+
+  // Per-role required fields, same rules as creation.
+  if (newRole === 'teacher') {
+    if (!effSubjects || effSubjects.length === 0) return res.status(400).json({ success: false, message: 'Validation Failed: Teachers must be assigned at least one subject (assigned_subjects).' });
+    if (!effClasses || effClasses.length === 0) return res.status(400).json({ success: false, message: 'Validation Failed: Teachers must be assigned at least one target class (assigned_classes).' });
+  }
+  if (newRole === 'form_master' && !effClassId) {
+    return res.status(400).json({ success: false, message: 'Validation Failed: Form Masters require an assigned class ID (assigned_class_id).' });
+  }
+  if (newRole === 'student' && !effClassId) {
+    return res.status(400).json({ success: false, message: 'Validation Failed: Students require an assigned class (class_id).' });
+  }
+
+  const now = new Date().toISOString();
+  try {
+    db.prepare("UPDATE users SET role = ? WHERE id = ?").run(newRole, target.id);
+    const subjJson = JSON.stringify(effSubjects || ['General']);
+    const clsJson = JSON.stringify(effClasses || ['General']);
+    let updated = null;
+    try {
+      updated = db.prepare("UPDATE assignments SET role = ?, assigned_class_id = ?, assigned_subjects = ?, assigned_classes = ? WHERE user_id = ?").run(newRole, effClassId || null, subjJson, clsJson, target.id);
+    } catch (e) { updated = null; }
+    if (!updated || updated.changes === 0) {
+      try {
+        db.prepare("INSERT INTO assignments (user_id, school_id, role, assigned_class_id, assigned_arm_id, assigned_subjects, assigned_classes, admission_no, parent_id, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(target.id, target.school_id, newRole, effClassId || null, null, subjJson, clsJson, target.id, null, JSON.stringify({}), now);
+      } catch (e) {}
+    }
+    // Keep the legacy teacher / student rows in step (best effort).
+    try {
+      const tRow = db.prepare("SELECT * FROM teachers WHERE LOWER(id) = ? OR LOWER(email) = ?").get(String(target.id).toLowerCase(), String(target.email || '').toLowerCase());
+      if (tRow && (newRole === 'teacher' || newRole === 'form_master')) {
+        db.prepare("UPDATE teachers SET role = ?, assignedClass = ?, subject = ? WHERE id = ?").run(newRole === 'form_master' ? 'Form Master' : 'Teacher', effClassId || tRow.assignedClass, (effSubjects || []).join(', ') || tRow.subject, tRow.id);
+      }
+    } catch (e) {}
+    try {
+      const sRow = db.prepare("SELECT * FROM students WHERE LOWER(roll) = ? OR CAST(id AS TEXT) = ?").get(String(target.id).toLowerCase(), String(target.id));
+      if (sRow && newRole === 'student' && effClassId) {
+        db.prepare("UPDATE students SET class = ? WHERE id = ?").run(effClassId, sRow.id);
+      }
+    } catch (e) {}
+  } catch (e) {
+    return res.status(500).json({ success: false, message: 'Failed to update account.' });
+  }
+  return res.status(200).json({
+    success: true,
+    message: 'Account updated.',
+    user: { id: target.id, school_id: target.school_id, full_name: target.full_name, username: target.username, email: target.email, role: newRole, status: target.status || 'active', created_at: target.created_at || null, last_login_at: target.last_login_at || null },
+    assigned: { class: effClassId, subjects: effSubjects || [], classes: effClasses || [] }
+  });
+});
+
+// PATCH: Activate / suspend a login account (Users directory status control).
+// Status only — this endpoint cannot change roles or anything else.
+app.patch('/api/users/:id/status', authenticateToken, requireRole(['principal', 'admin', 'superadmin']), (req, res) => {
+  const newStatus = String((req.body && req.body.status) || '').trim().toLowerCase();
+  if (newStatus !== 'active' && newStatus !== 'suspended') {
+    return res.status(400).json({ success: false, message: "Invalid status. Must be 'active' or 'suspended'." });
+  }
+  const lookup = String(req.params.id || '').toLowerCase();
+  let target = null;
+  try {
+    target = db.prepare("SELECT * FROM users WHERE LOWER(username) = ? OR LOWER(email) = ? OR LOWER(id) = ?").get(lookup, lookup, lookup);
+  } catch (e) { target = null; }
+  if (!target) return res.status(404).json({ success: false, message: 'User account not found.' });
+  // Tenant scope: non-superadmins may only change accounts in their own school.
+  if (req.user.role !== 'superadmin') {
+    const tenant = tenantIdFromUser(req);
+    if (!tenant || (target.school_id || '') !== tenant) {
+      return res.status(403).json({ success: false, message: 'You can only change accounts in your own school.' });
+    }
+  }
+  // Never suspend your own account, and never touch a superadmin account.
+  const callerIds = [req.user.id, req.user.username, req.user.email].filter(Boolean).map(v => String(v).toLowerCase());
+  const targetIds = [target.id, target.username, target.email].filter(Boolean).map(v => String(v).toLowerCase());
+  if (callerIds.some(id => targetIds.includes(id))) {
+    return res.status(403).json({ success: false, message: 'You cannot change your own account status.' });
+  }
+  if (target.role === 'superadmin') {
+    return res.status(403).json({ success: false, message: 'Superadmin accounts cannot be changed here.' });
+  }
+  try {
+    db.prepare("UPDATE users SET status = ? WHERE id = ?").run(newStatus, target.id);
+  } catch (e) {
+    return res.status(500).json({ success: false, message: 'Failed to update account status.' });
+  }
+  return res.status(200).json({
+    success: true,
+    message: newStatus === 'suspended' ? 'Account suspended. They will not be able to log in until reactivated.' : 'Account reactivated.',
+    user: { id: target.id, school_id: target.school_id, full_name: target.full_name, username: target.username, email: target.email, role: target.role, status: newStatus, created_at: target.created_at || null, last_login_at: target.last_login_at || null }
+  });
+});
 // NOTE: the old unauthenticated aliases /api/principal/create-account and
 // /api/users/create were removed: they allowed anyone to create a principal
 // for any tenant. Frontend must use /api/principal/create-user with a token.
@@ -1785,6 +1964,10 @@ app.get('/api/db', authenticateToken, (req, res) => {
     const timetableRows = isSuperAdmin ? db.prepare("SELECT * FROM timetable").all() : (activeSchoolId ? db.prepare("SELECT * FROM timetable WHERE schoolId = ?").all(activeSchoolId) : db.prepare("SELECT * FROM timetable").all());
     const notifications = isSuperAdmin ? db.prepare("SELECT * FROM notifications").all() : (activeSchoolId ? db.prepare("SELECT * FROM notifications WHERE schoolId = ?").all(activeSchoolId) : db.prepare("SELECT * FROM notifications").all());
     const teachers = isSuperAdmin ? db.prepare("SELECT * FROM teachers").all() : (activeSchoolId ? db.prepare("SELECT * FROM teachers WHERE schoolId = ?").all(activeSchoolId) : db.prepare("SELECT * FROM teachers").all());
+    // Login accounts for the Users directory: sanitized, never password_hash.
+    // The in-memory fallback returns full rows, so strip the hash here too.
+    const usersRows = isSuperAdmin ? db.prepare("SELECT id, school_id, full_name, username, email, role, status, created_at, last_login_at FROM users").all() : (activeSchoolId ? db.prepare("SELECT id, school_id, full_name, username, email, role, status, created_at, last_login_at FROM users WHERE school_id = ?").all(activeSchoolId) : db.prepare("SELECT id, school_id, full_name, username, email, role, status, created_at, last_login_at FROM users").all());
+    const users = usersRows.map(u => ({ id: u.id, school_id: u.school_id, full_name: u.full_name, username: u.username, email: u.email, role: u.role, status: u.status || 'active', created_at: u.created_at || null, last_login_at: u.last_login_at || null }));
 
     // Decode JSON fields
     schools.forEach(s => {
@@ -1807,7 +1990,7 @@ app.get('/api/db', authenticateToken, (req, res) => {
       timetable[t.class] = JSON.parse(t.data);
     });
 
-    const mergedDB = { schools, students, attendance, payments, timetable, notifications, teachers };
+    const mergedDB = { schools, students, attendance, payments, timetable, notifications, teachers, users };
     res.status(200).json(mergedDB);
   } catch (err) {
     res.status(500).json({ error: "Failed to compile database structures.", details: err.message });

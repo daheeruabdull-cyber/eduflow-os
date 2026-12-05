@@ -201,6 +201,10 @@ async function loadDBFromLocalStorage() {
           });
           state.db.teachers = mergedTeachers;
           localStorage.setItem('eduflow_teachers', JSON.stringify(state.db.teachers));
+
+          // Login accounts for the Users directory (sanitized by the server:
+          // no password hashes). Tenant-scoped by the server like teachers.
+          state.db.users = (data.users || []).filter(u => (u.school_id || 'school_demo') === state.schoolId);
           
           const schoolProfile = (data.schools || []).find(s => s.id === state.schoolId);
           if (schoolProfile) {
@@ -2450,6 +2454,7 @@ async function initDB() {
 
 // 15. WINDOW DOM LOADER
 window.addEventListener('DOMContentLoaded', async () => {
+  if (typeof applySavedDashboardTheme === 'function') applySavedDashboardTheme();
   parseQueryRole();
   await initDB();
   if (typeof loadThemeColors === 'function') loadThemeColors();
@@ -5014,7 +5019,7 @@ function renderMasterAccountsTable() {
     accounts.push({
       id: `ADM-${sc.id.toUpperCase()}`,
       name: sc.name,
-      role: '<span class="badge badge-success">PRINCIPAL / ADMIN</span>',
+      role: '<span class="role-pill role-principal">Principal / Admin</span>',
       school: sc.name,
       email: sc.email,
       rawId: sc.id,
@@ -5031,7 +5036,7 @@ function renderMasterAccountsTable() {
     accounts.push({
       id: tch.id,
       name: tch.name,
-      role: `<span class="badge" style="background: rgba(91,79,224,0.15); color: #5B4FE0; font-weight: 700;">TEACHER (${tch.assignedClass || 'Unassigned'})</span>`,
+      role: `<span class="role-pill role-teacher">Teacher (${tch.assignedClass || 'Unassigned'})</span>`,
       school: tch.school || localStorage.getItem('eduflow_school_name') || 'Eduflow Campus',
       email: tch.email,
       rawId: tch.id,
@@ -5045,7 +5050,7 @@ function renderMasterAccountsTable() {
     accounts.push({
       id: `STU-${st.id}`,
       name: st.name,
-      role: `<span class="badge badge-warning">STUDENT (${st.class || 'Unassigned'})</span>`,
+      role: `<span class="role-pill role-student">Student (${st.class || 'Unassigned'})</span>`,
       school: localStorage.getItem('eduflow_school_name') || 'Eduflow Academy',
       email: `${st.name.toLowerCase().replace(/\s+/g, '')}@eduflow.com`,
       rawId: st.id,
@@ -5054,22 +5059,22 @@ function renderMasterAccountsTable() {
   });
 
   tbody.innerHTML = accounts.map(ac => {
-    let actionButtons = `<button class="btn btn-secondary" onclick="resetUserPasswordSuperAdmin('${ac.rawId}', '${ac.type}')" style="font-size: 0.68rem; padding: 4px 8px;">🔑 Reset Pass</button>`;
+    let actionButtons = `<button class="btn btn-secondary" onclick="resetUserPasswordSuperAdmin('${ac.rawId}', '${ac.type}')">Reset Pass</button>`;
     if (ac.type === 'teacher') {
       actionButtons = `
-        <button class="btn btn-teal" onclick="reassignTeacherClass('${ac.email}')" style="font-size: 0.68rem; padding: 4px 8px; margin-right: 4px; font-weight: 700;">✏️ Assign Class</button>
-        <button class="btn btn-primary" onclick="copyTeacherCredentials('${ac.email}')" style="font-size: 0.68rem; padding: 4px 8px; margin-right: 4px;">🔑 Credentials</button>
-        <button class="btn btn-warning" onclick="switchToTeacherPortal('${ac.email}')" style="font-size: 0.68rem; padding: 4px 8px; font-weight: 700; background: #f59e0b; color: #fff; border: none;">🚀 Launch Teacher View</button>
+        <button class="btn btn-teal" onclick="reassignTeacherClass('${ac.email}')">Assign Class</button>
+        <button class="btn btn-primary" onclick="copyTeacherCredentials('${ac.email}')">Credentials</button>
+        <button class="btn btn-warning" onclick="switchToTeacherPortal('${ac.email}')">Launch Teacher View</button>
       `;
     }
     return `
-      <tr style="border-bottom: 1px solid var(--border-color);">
-        <td style="padding: 10px; font-family: var(--font-family-mono); color: var(--text-muted);">${ac.id}</td>
-        <td style="padding: 10px; font-weight: 600; color: var(--text-main);">${ac.name}</td>
-        <td style="padding: 10px;">${ac.role}</td>
-        <td style="padding: 10px; color: var(--text-secondary);">${ac.school}</td>
-        <td style="padding: 10px; font-family: var(--font-family-mono); color: var(--text-secondary);">${ac.email}</td>
-        <td style="padding: 10px; text-align: right;">${actionButtons}</td>
+      <tr>
+        <td class="accounts-id">${ac.id}</td>
+        <td>${ac.name}</td>
+        <td>${ac.role}</td>
+        <td>${ac.school}</td>
+        <td class="accounts-email">${ac.email}</td>
+        <td class="accounts-actions-cell">${actionButtons}</td>
       </tr>
     `;
   }).join('');
@@ -5413,19 +5418,54 @@ function savePlatformGlobalConfig(event) {
   alert(`⚙️ Platform Settings Saved!\n\nBrand: ${name}\nSupport Email: ${email}\nStandard Rate: ₦${parseFloat(rate).toLocaleString()}/mo`);
 }
 
-function toggleDashboardTheme() {
-  const currentTheme = document.body.getAttribute('data-theme');
-  const btn = document.getElementById('theme-toggle-btn');
-  if (currentTheme === 'light') {
-    document.body.removeAttribute('data-theme');
-    if (btn) btn.innerHTML = '🌙 Dark Mode';
-    localStorage.setItem('eduflow_theme', 'dark');
-  } else {
-    document.body.setAttribute('data-theme', 'light');
-    if (btn) btn.innerHTML = '☀️ Light Mode';
-    localStorage.setItem('eduflow_theme', 'light');
-  }
+// Light / Dark theme choice.
+// Bug fixed: the old toggle stored 'dark' in localStorage while removing
+// data-theme (so 'dark' actually rendered the light :root theme), there was
+// no body[data-theme="dark"] CSS at all, and nothing restored the saved
+// theme on page load. Now the choice is explicit ('light' | 'dark'), is
+// written to both <html> (pre-paint, from the <head> script) and <body>,
+// is saved as eduflow_theme, and every Light/Dark control stays in sync.
+function syncThemeControls(theme) {
+  document.querySelectorAll('[data-theme-choice]').forEach(function (btn) {
+    btn.setAttribute('aria-pressed', String(btn.getAttribute('data-theme-choice') === theme));
+  });
+  const legacyBtn = document.getElementById('theme-toggle-btn');
+  if (legacyBtn) legacyBtn.setAttribute('aria-pressed', String(theme === 'dark'));
 }
+
+function setDashboardTheme(theme) {
+  const chosen = theme === 'dark' ? 'dark' : 'light';
+  document.body.setAttribute('data-theme', chosen);
+  document.documentElement.setAttribute('data-theme', chosen);
+  try { localStorage.setItem('eduflow_theme', chosen); } catch (e) { /* storage unavailable */ }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', chosen === 'dark' ? '#0f172a' : '#5B4FE0');
+  syncThemeControls(chosen);
+  return chosen;
+}
+
+function applySavedDashboardTheme() {
+  let saved = null;
+  try { saved = localStorage.getItem('eduflow_theme'); } catch (e) { /* storage unavailable */ }
+  const theme = (saved === 'light' || saved === 'dark')
+    ? saved
+    : ((window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light');
+  document.body.setAttribute('data-theme', theme);
+  document.documentElement.setAttribute('data-theme', theme);
+  syncThemeControls(theme);
+  return theme;
+}
+
+// Kept for backwards compatibility: toggles between Light and Dark.
+function toggleDashboardTheme() {
+  const current = document.body.getAttribute('data-theme')
+    || document.documentElement.getAttribute('data-theme')
+    || 'light';
+  return setDashboardTheme(current === 'dark' ? 'light' : 'dark');
+}
+window.setDashboardTheme = setDashboardTheme;
+window.toggleDashboardTheme = toggleDashboardTheme;
+window.applySavedDashboardTheme = applySavedDashboardTheme;
 
 function openOfficialReportCardModal(studentId = 1) {
   const currentSchoolId = state.schoolId || localStorage.getItem('eduflow_school_id');
@@ -5531,6 +5571,7 @@ function handleUserLogout() {
 // 14. MASTER APP INITIALIZATION BOOTSTRAPPER & ROUTE GUARD
 async function initApp() {
   try {
+    if (typeof applySavedDashboardTheme === 'function') applySavedDashboardTheme();
     // 1. Strict Client-Side Dashboard Route Protection Guard
     const token = localStorage.getItem('authToken') || localStorage.getItem('eduflow_jwt_token');
     const savedRole = localStorage.getItem('userRole') || localStorage.getItem('eduflow_role');
@@ -5636,6 +5677,7 @@ function generateSecurePassword() {
     pass += chars.charAt(Math.floor(Math.random() * chars.length));
   }
   passInput.value = pass;
+  updatePasswordMeter();
 }
 
 function togglePasswordVisibility() {
@@ -5662,10 +5704,10 @@ async function handlePrincipalUserCreation(event) {
     return false;
   }
 
-  const originalText = submitBtn ? submitBtn.innerHTML : '🚀 Create & Activate Account';
+  const originalText = submitBtn ? submitBtn.innerHTML : 'Create & Activate Account';
   if (submitBtn) {
     submitBtn.disabled = true;
-    submitBtn.innerHTML = '⏳ Creating Account...';
+    submitBtn.innerHTML = 'Creating Account...';
   }
 
   const activeSchoolId = localStorage.getItem('eduflow_school_id') || 'school_demo';
@@ -5719,6 +5761,11 @@ async function handlePrincipalUserCreation(event) {
         });
       }
 
+      if (!state.db.users) state.db.users = [];
+      if (data.user) {
+        state.db.users.push({ id: data.user.id, school_id: data.user.school_id, full_name: data.user.full_name, username: data.user.username, email: data.user.email, role: data.user.role, status: data.user.status || 'active', created_at: data.user.created_at || null, last_login_at: null });
+      }
+
       saveDBToLocalStorage();
       renderPrincipalUsersTable('all');
 
@@ -5765,60 +5812,215 @@ async function handlePrincipalUserCreation(event) {
   }
 }
 
+// Users directory filters (module state, shared by role/status/search/sort)
+let currentUserRoleFilter = 'all';
+let currentUserStatusFilter = 'all';
+let currentUserSearch = '';
+let currentUserSort = 'name-asc';
+
+function escapeHtmlAttr(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function displayUserRole(role) {
+  const r = String(role || '').toLowerCase();
+  if (r === 'principal' || r === 'admin') return 'Principal';
+  if (r === 'form_master' || r === 'form master') return 'Form Master';
+  if (r === 'teacher') return 'Teacher';
+  if (r === 'student') return 'Student';
+  if (r === 'parent') return 'Parent';
+  return 'Teacher';
+}
+
+function userInitials(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function formatRelativeTime(iso) {
+  if (!iso) return 'Never';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return 'Never';
+  const diff = Date.now() - d.getTime();
+  if (diff < 0) return 'Just now';
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return mins + 'm ago';
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return hours + 'h ago';
+  const days = Math.floor(hours / 24);
+  if (days < 30) return days + 'd ago';
+  return formatShortDate(iso);
+}
+
+function formatShortDate(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function formatFullDate(iso) {
+  if (!iso) return 'Never logged in';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return 'Never logged in';
+  return d.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
 function renderPrincipalUsersTable(filterRole = 'all') {
+  currentUserRoleFilter = filterRole;
   const tbody = document.getElementById('principal-users-tbody');
   if (!tbody) return;
 
-  let html = '';
+  // Login accounts from the users table (sanitized by GET /api/db).
+  // Teachers/students synced from the server also exist as users rows
+  // (id = email for teachers, roll for students), so merge by identity:
+  // the users row is authoritative for status and last login.
+  const accountRows = Array.isArray(state.db.users) ? state.db.users : [];
+  const accountByKey = new Map();
+  accountRows.forEach(a => {
+    [a.id, a.username, a.email].filter(Boolean).forEach(k => {
+      const key = String(k).toLowerCase();
+      if (!accountByKey.has(key)) accountByKey.set(key, a);
+    });
+  });
+  const findAccount = (identifiers) => {
+    for (const id of identifiers || []) {
+      if (!id) continue;
+      const hit = accountByKey.get(String(id).toLowerCase());
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  let combinedUsers = [];
+  const consumedAccountIds = new Set();
+
   let teachers = (state.db && state.db.teachers && state.db.teachers.length > 0) ? state.db.teachers : (window.SchoolStore && window.SchoolStore.staff && window.SchoolStore.staff.length > 0 ? window.SchoolStore.staff : []);
   let students = (state.db && state.db.students && state.db.students.length > 0) ? state.db.students : (window.SchoolStore && window.SchoolStore.students && window.SchoolStore.students.length > 0 ? window.SchoolStore.students : []);
 
-  let combinedUsers = [];
-
   teachers.forEach(t => {
+    const account = findAccount([t.email, t.id]);
+    if (account) consumedAccountIds.add(String(account.id).toLowerCase());
     combinedUsers.push({
       name: t.name,
       role: t.role || 'Teacher',
       class: t.assignedClass || t.subject || 'Multiple',
+      subjects: t.subject || '',
+      email: t.email || null,
       username: t.id || t.email,
-      status: 'Active'
+      status: account ? (account.status || 'active') : 'active',
+      lastLogin: account ? account.last_login_at : null,
+      created: account ? account.created_at : null,
+      userId: account ? account.id : null,
+      managed: !!account
     });
   });
 
   students.forEach(s => {
+    const account = findAccount([s.rollNumber, s.roll, String(s.id)]);
+    if (account) consumedAccountIds.add(String(account.id).toLowerCase());
     combinedUsers.push({
       name: s.name,
       role: 'Student',
       class: s.class || 'JSS 1',
+      subjects: '',
+      email: null,
       username: s.rollNumber || s.id,
-      status: 'Active'
+      status: account ? (account.status || 'active') : 'active',
+      lastLogin: account ? account.last_login_at : null,
+      created: account ? account.created_at : null,
+      userId: account ? account.id : null,
+      managed: !!account
+    });
+  });
+
+  // Users-table accounts with no teacher/student row (principals, admins,
+  // parents) still belong in the directory. Skip any account already shown
+  // via a teacher/student row — including sync-created rows keyed by email
+  // (e.g. teacherone@eduflow.ng) that belong to the same person.
+  accountRows.forEach(a => {
+    if (consumedAccountIds.has(String(a.id).toLowerCase())) return;
+    const aKeys = [a.id, a.username, a.email].filter(Boolean).map(v => String(v).toLowerCase());
+    const seen = combinedUsers.some(u => [u.userId, u.username, u.email].filter(Boolean).some(v => aKeys.includes(String(v).toLowerCase())));
+    if (seen) return;
+    combinedUsers.push({
+      name: a.full_name || a.username,
+      role: displayUserRole(a.role),
+      class: '—',
+      subjects: '',
+      username: a.username || a.email,
+      status: a.status || 'active',
+      lastLogin: a.last_login_at || null,
+      created: a.created_at || null,
+      userId: a.id,
+      managed: true
     });
   });
 
   if (filterRole !== 'all') {
     combinedUsers = combinedUsers.filter(u => u.role.toLowerCase() === filterRole.toLowerCase());
   }
+  if (currentUserStatusFilter !== 'all') {
+    combinedUsers = combinedUsers.filter(u => (u.status || 'active').toLowerCase() === currentUserStatusFilter);
+  }
+  if (currentUserSearch) {
+    const q = currentUserSearch.toLowerCase();
+    combinedUsers = combinedUsers.filter(u => (u.name || '').toLowerCase().includes(q) || String(u.username || '').toLowerCase().includes(q) || (u.email || '').toLowerCase().includes(q));
+  }
+  // Sort: name A-Z / Z-A, or last login newest / oldest (never-logged-in last
+  // for newest-first, first for oldest-first).
+  const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''));
+  const loginTime = (u) => u.lastLogin ? new Date(u.lastLogin).getTime() : null;
+  if (currentUserSort === 'name-desc') combinedUsers.sort((a, b) => byName(b, a));
+  else if (currentUserSort === 'login-newest') combinedUsers.sort((a, b) => (loginTime(b) || 0) - (loginTime(a) || 0));
+  else if (currentUserSort === 'login-oldest') combinedUsers.sort((a, b) => (loginTime(a) === null ? -1 : loginTime(b) === null ? 1 : loginTime(a) - loginTime(b)));
+  else combinedUsers.sort(byName);
 
   if (combinedUsers.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 24px; color: var(--text-muted);">No accounts found for selected filter.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; padding: 24px; color: var(--text-muted);">No accounts found for the selected filters.</td></tr>`;
     return;
   }
 
+  let html = '';
   combinedUsers.forEach(u => {
-    const badgeColor = u.role === 'Student' ? '#17B8A6' : (u.role === 'Form Master' ? '#f59e0b' : '#5B4FE0');
+    const roleClass = u.role === 'Student' ? 'role-student' : (u.role === 'Form Master' ? 'role-form-master' : (u.role === 'Principal' ? 'role-principal' : 'role-teacher'));
+    const avatarClass = u.role === 'Student' ? 'avatar-student' : (u.role === 'Form Master' ? 'avatar-form-master' : (u.role === 'Principal' ? 'avatar-principal' : 'avatar-teacher'));
+    const isSuspended = (u.status || 'active').toLowerCase() === 'suspended';
+    const statusLabel = isSuspended ? 'Suspended' : 'Active';
+    const lastLoginLabel = formatRelativeTime(u.lastLogin);
+    const lastLoginTitle = formatFullDate(u.lastLogin);
+    const createdLabel = formatShortDate(u.created);
+    const createdTitle = u.created ? formatFullDate(u.created) : 'No creation date on record';
+    const actions = u.managed
+      ? `<button class="btn ${isSuspended ? 'btn-teal' : 'btn-warning'}" data-user-id="${escapeHtmlAttr(u.userId)}" data-user-name="${escapeHtmlAttr(u.name)}" data-new-status="${isSuspended ? 'active' : 'suspended'}" onclick="toggleUserStatus(this)">${isSuspended ? 'Activate' : 'Suspend'}</button>
+          <button class="btn btn-secondary" data-user-id="${escapeHtmlAttr(u.userId)}" onclick="openEditUserModal(this)">Edit</button>
+          <button class="btn btn-secondary" onclick="alert('Password reset link dispatched for ${escapeHtmlAttr(u.username)}')">Reset Pass</button>`
+      : `<span style="color: var(--text-muted); font-size: var(--text-xs);" title="This row has no login account yet, so it cannot be suspended or edited here.">No login account</span>`;
     html += `
-      <tr style="border-bottom: 1px solid var(--border-color);">
-        <td style="padding: 12px 10px; font-weight: 700; color: var(--text-main);">${u.name}</td>
-        <td style="padding: 12px 10px;">
-          <span style="background: ${badgeColor}15; color: ${badgeColor}; padding: 4px 10px; border-radius: 20px; font-size: 0.72rem; font-weight: 700;">${u.role}</span>
+      <tr>
+        <td>
+          <span class="accounts-name-cell">
+            <span class="accounts-avatar ${avatarClass}" aria-hidden="true">${escapeHtmlAttr(userInitials(u.name))}</span>
+            <span>${u.name}</span>
+          </span>
         </td>
-        <td style="padding: 12px 10px; color: var(--text-secondary);">${u.class}</td>
-        <td style="padding: 12px 10px; font-family: var(--font-family-mono); font-weight: 600; color: var(--primary);">${u.username}</td>
-        <td style="padding: 12px 10px;">
-          <span style="color: #17B8A6; font-weight: 700; font-size: 0.75rem;">● Active</span>
+        <td>
+          <span class="role-pill ${roleClass}">${u.role}</span>
         </td>
-        <td style="padding: 12px 10px; text-align: right;">
-          <button class="btn btn-secondary" onclick="alert('Password reset link dispatched for ${u.username}')" style="padding: 4px 8px; font-size: 0.7rem; font-weight: 600;">Reset Pass</button>
+        <td>${u.class}</td>
+        <td class="accounts-email" style="color: var(--primary); font-weight: 600;">${u.username}</td>
+        <td>
+          <span class="status-pill ${isSuspended ? 'status-suspended' : 'status-active'}">${statusLabel}</span>
+        </td>
+        <td class="accounts-last-login" title="${escapeHtmlAttr(lastLoginTitle)}">${lastLoginLabel}</td>
+        <td class="accounts-created" title="${escapeHtmlAttr(createdTitle)}">${createdLabel}</td>
+        <td class="accounts-actions-cell">
+          ${actions}
         </td>
       </tr>
     `;
@@ -5828,10 +6030,200 @@ function renderPrincipalUsersTable(filterRole = 'all') {
 }
 
 function filterUserDirectory(roleVal, btnElem) {
-  const tabs = document.querySelectorAll('.active-filter-tab');
+  const group = btnElem ? btnElem.closest('.accounts-filter-tabs') : null;
+  const tabs = group ? group.querySelectorAll('.btn') : document.querySelectorAll('.active-filter-tab');
   tabs.forEach(t => t.classList.remove('active-filter-tab'));
   if (btnElem) btnElem.classList.add('active-filter-tab');
   renderPrincipalUsersTable(roleVal);
+}
+
+function filterUserStatus(statusVal, btnElem) {
+  const group = btnElem ? btnElem.closest('.accounts-filter-tabs') : null;
+  if (group) group.querySelectorAll('.btn').forEach(t => t.classList.remove('active-filter-tab'));
+  if (btnElem) btnElem.classList.add('active-filter-tab');
+  currentUserStatusFilter = statusVal;
+  renderPrincipalUsersTable(currentUserRoleFilter);
+}
+
+function filterUserDirectorySearch(query) {
+  currentUserSearch = String(query || '').trim();
+  renderPrincipalUsersTable(currentUserRoleFilter);
+}
+
+function sortUserDirectory(sortVal) {
+  currentUserSort = sortVal || 'name-asc';
+  renderPrincipalUsersTable(currentUserRoleFilter);
+}
+
+async function toggleUserStatus(btn) {
+  const userId = btn.getAttribute('data-user-id');
+  const userName = btn.getAttribute('data-user-name') || 'this user';
+  const newStatus = btn.getAttribute('data-new-status');
+  if (!userId || (newStatus !== 'active' && newStatus !== 'suspended')) return;
+  const action = newStatus === 'suspended' ? 'Suspend' : 'Activate';
+  const detail = newStatus === 'suspended'
+    ? 'They will not be able to log in until reactivated.'
+    : 'They will be able to log in again.';
+  if (!window.confirm(action + ' ' + userName + '? ' + detail)) return;
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/users/' + encodeURIComponent(userId) + '/status', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: newStatus })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      alert('Could not update account status: ' + (data.message || data.error || ('HTTP ' + res.status)));
+      btn.disabled = false;
+      return;
+    }
+    if (Array.isArray(state.db.users)) {
+      const entry = state.db.users.find(u => String(u.id).toLowerCase() === String(userId).toLowerCase());
+      if (entry && data.user) { entry.status = data.user.status; entry.last_login_at = data.user.last_login_at; }
+    }
+    renderPrincipalUsersTable(currentUserRoleFilter);
+  } catch (err) {
+    alert('Could not update account status: network error. Please try again.');
+    btn.disabled = false;
+  }
+}
+
+// ---- Edit account in place ----
+let editingUserId = null;
+
+function handleEditUserRoleChange(roleVal) {
+  const classGroup = document.getElementById('edit-class-assignment-group');
+  const subjectGroup = document.getElementById('edit-subject-assignment-group');
+  if (roleVal === 'Teacher') {
+    if (classGroup) classGroup.style.display = 'none';
+    if (subjectGroup) subjectGroup.style.display = 'block';
+  } else if (roleVal === 'Form Master') {
+    if (classGroup) classGroup.style.display = 'block';
+    if (subjectGroup) subjectGroup.style.display = 'block';
+  } else if (roleVal === 'Student') {
+    if (classGroup) classGroup.style.display = 'block';
+    if (subjectGroup) subjectGroup.style.display = 'none';
+  } else {
+    if (classGroup) classGroup.style.display = 'none';
+    if (subjectGroup) subjectGroup.style.display = 'none';
+  }
+}
+
+function openEditUserModal(btn) {
+  const userId = btn.getAttribute('data-user-id');
+  const account = Array.isArray(state.db.users) ? state.db.users.find(u => String(u.id).toLowerCase() === String(userId).toLowerCase()) : null;
+  if (!account) { alert('Account not found. Please refresh the page and try again.'); return; }
+  editingUserId = account.id;
+  const modal = document.getElementById('edit-user-modal-overlay');
+  if (!modal) return;
+  document.getElementById('edit-user-id').value = account.id;
+  document.getElementById('edit-user-subtitle').textContent = (account.full_name || account.username) + ' — ' + (account.username || account.email);
+  const roleSelect = document.getElementById('edit-user-role');
+  roleSelect.value = displayUserRole(account.role);
+  // Only a superadmin may assign a principal account.
+  const principalOption = roleSelect.querySelector('option[value="Principal"]');
+  if (principalOption) principalOption.style.display = (state.role === 'superadmin') ? '' : 'none';
+  if (roleSelect.value === 'Principal' && state.role !== 'superadmin') roleSelect.value = 'Teacher';
+  // Prefill class / subjects from the matching teacher/student row, else the
+  // stored assignment is not available client-side — leave the defaults.
+  let cls = 'General';
+  let subjects = '';
+  const teacherRow = (state.db.teachers || []).find(t => String(t.id || '').toLowerCase() === String(account.id).toLowerCase() || String(t.email || '').toLowerCase() === String(account.email || '').toLowerCase());
+  if (teacherRow) { cls = teacherRow.assignedClass || cls; subjects = teacherRow.subject || ''; }
+  const studentRow = (state.db.students || []).find(s => String(s.rollNumber || s.roll || s.id || '').toLowerCase() === String(account.id).toLowerCase());
+  if (studentRow) { cls = studentRow.class || cls; }
+  document.getElementById('edit-user-class').value = cls;
+  document.getElementById('edit-user-subjects').value = subjects;
+  handleEditUserRoleChange(roleSelect.value);
+  modal.style.display = 'flex';
+}
+
+function closeEditUserModal() {
+  const modal = document.getElementById('edit-user-modal-overlay');
+  if (modal) modal.style.display = 'none';
+  editingUserId = null;
+}
+
+async function saveEditUser(event) {
+  if (event) event.preventDefault();
+  const userId = document.getElementById('edit-user-id').value || editingUserId;
+  if (!userId) return false;
+  const role = document.getElementById('edit-user-role').value;
+  const classAssigned = document.getElementById('edit-user-class').value;
+  const subjectsAssigned = document.getElementById('edit-user-subjects').value.trim();
+  const submitBtn = document.getElementById('edit-user-submit-btn');
+  if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Saving...'; }
+  try {
+    const res = await fetch('/api/users/' + encodeURIComponent(userId), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role, assigned_class: classAssigned, assigned_subjects: subjectsAssigned, assigned_classes: [classAssigned] })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      alert('Could not save account: ' + (data.message || data.error || ('HTTP ' + res.status)));
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Save Changes'; }
+      return false;
+    }
+    if (Array.isArray(state.db.users)) {
+      const entry = state.db.users.find(u => String(u.id).toLowerCase() === String(userId).toLowerCase());
+      if (entry && data.user) { entry.role = data.user.role; entry.status = data.user.status; entry.last_login_at = data.user.last_login_at; }
+    }
+    // Keep the legacy teacher/student rows in step so the directory shows
+    // the new class/subjects immediately.
+    if (data.assigned) {
+      const teacherRow = (state.db.teachers || []).find(t => String(t.id || '').toLowerCase() === String(userId).toLowerCase() || String(t.email || '').toLowerCase() === String((data.user && data.user.email) || '').toLowerCase());
+      if (teacherRow) {
+        teacherRow.role = displayUserRole(data.user.role);
+        if (data.assigned.class) teacherRow.assignedClass = data.assigned.class;
+        if (data.assigned.subjects && data.assigned.subjects.length) teacherRow.subject = data.assigned.subjects.join(', ');
+      }
+      const studentRow = (state.db.students || []).find(s => String(s.rollNumber || s.roll || s.id || '').toLowerCase() === String(userId).toLowerCase());
+      if (studentRow && data.assigned.class) studentRow.class = data.assigned.class;
+    }
+    closeEditUserModal();
+    renderPrincipalUsersTable(currentUserRoleFilter);
+  } catch (err) {
+    alert('Could not save account: network error. Please try again.');
+    if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Save Changes'; }
+  }
+  return false;
+}
+
+// ---- Password strength meter (Provision form; display only, min length unchanged) ----
+function updatePasswordMeter() {
+  const input = document.getElementById('user-password');
+  const meter = document.getElementById('password-strength-meter');
+  const bar = document.getElementById('password-strength-bar');
+  const label = document.getElementById('password-strength-label');
+  if (!input || !meter || !bar || !label) return;
+  const value = input.value || '';
+  if (!value) {
+    meter.className = 'accounts-password-meter';
+    bar.style.width = '0%';
+    label.textContent = 'Enter a password';
+    return;
+  }
+  let score = 0;
+  if (value.length >= 8) score++;
+  if (value.length >= 12) score++;
+  if (/[a-z]/.test(value) && /[A-Z]/.test(value)) score++;
+  if (/\d/.test(value)) score++;
+  if (/[^A-Za-z0-9]/.test(value)) score++;
+  if (score <= 1) {
+    meter.className = 'accounts-password-meter weak';
+    bar.style.width = '25%';
+    label.textContent = 'Weak';
+  } else if (score <= 3) {
+    meter.className = 'accounts-password-meter fair';
+    bar.style.width = '60%';
+    label.textContent = 'Fair';
+  } else {
+    meter.className = 'accounts-password-meter strong';
+    bar.style.width = '100%';
+    label.textContent = 'Strong';
+  }
 }
 
 function openCredentialSlipModal(data) {
@@ -5884,6 +6276,15 @@ window.generateSecurePassword = generateSecurePassword;
 window.togglePasswordVisibility = togglePasswordVisibility;
 window.handlePrincipalUserCreation = handlePrincipalUserCreation;
 window.filterUserDirectory = filterUserDirectory;
+window.filterUserStatus = filterUserStatus;
+window.filterUserDirectorySearch = filterUserDirectorySearch;
+window.sortUserDirectory = sortUserDirectory;
+window.toggleUserStatus = toggleUserStatus;
+window.openEditUserModal = openEditUserModal;
+window.closeEditUserModal = closeEditUserModal;
+window.saveEditUser = saveEditUser;
+window.handleEditUserRoleChange = handleEditUserRoleChange;
+window.updatePasswordMeter = updatePasswordMeter;
 window.openCredentialSlipModal = openCredentialSlipModal;
 window.closeCredentialSlipModal = closeCredentialSlipModal;
 window.copyCredentialSlipDetails = copyCredentialSlipDetails;
