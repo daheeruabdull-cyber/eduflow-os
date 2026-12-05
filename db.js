@@ -57,10 +57,30 @@ try {
           return [];
         },
         run: function(...args) {
+          if (sqlLower.includes('update users set last_login_at')) {
+            const u = store.users.find(x => x.id === args[1]);
+            if (u) u.last_login_at = args[0];
+            return { lastInsertRowid: 0, changes: u ? 1 : 0 };
+          }
+          if (sqlLower.includes('update users set role')) {
+            const u = store.users.find(x => x.id === args[1]);
+            if (u) u.role = args[0];
+            return { lastInsertRowid: 0, changes: u ? 1 : 0 };
+          }
+          if (sqlLower.includes('update assignments set')) {
+            const a = store.assignments.find(x => x.user_id === args[4]);
+            if (a) { a.role = args[0]; a.assigned_class_id = args[1]; a.assigned_subjects = args[2]; a.assigned_classes = args[3]; }
+            return { lastInsertRowid: 0, changes: a ? 1 : 0 };
+          }
+          if (sqlLower.includes('update users set status')) {
+            const u = store.users.find(x => x.id === args[1]);
+            if (u) u.status = args[0];
+            return { lastInsertRowid: 0, changes: u ? 1 : 0 };
+          }
           if (sqlLower.includes('insert into users')) {
             const [id, school_id, full_name, username, email, password_hash, role, status, created_at] = args;
             const existingIdx = store.users.findIndex(u => u.id === id || (u.username && u.username.toLowerCase() === (username || '').toLowerCase()));
-            const obj = { id, school_id, full_name, username, email, password_hash, role, status: status || 'active', created_at };
+            const obj = { id, school_id, full_name, username, email, password_hash, role, status: status || 'active', created_at, last_login_at: null };
             if (existingIdx >= 0) store.users[existingIdx] = obj;
             else store.users.push(obj);
           } else if (sqlLower.includes('insert into assignments')) {
@@ -233,7 +253,8 @@ function initSchema() {
       password_hash TEXT,
       role TEXT,
       status TEXT DEFAULT 'active',
-      created_at TEXT
+      created_at TEXT,
+      last_login_at TEXT
     )
   `);
 
@@ -313,6 +334,7 @@ try {
     "ALTER TABLE teachers ADD COLUMN id TEXT",
     "ALTER TABLE teachers ADD COLUMN role TEXT",
     "ALTER TABLE teachers ADD COLUMN password TEXT",
+    "ALTER TABLE users ADD COLUMN last_login_at TEXT",
   ]) { try { db.exec(sql); } catch (e) {} }
 } catch (e) {}
 

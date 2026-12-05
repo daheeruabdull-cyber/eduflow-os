@@ -10,6 +10,19 @@
   <!-- PWA Settings -->
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#5B4FE0">
+  <!-- Apply the saved Light/Dark theme before first paint (no light flash).
+       Saved choice in localStorage 'eduflow_theme'; no saved choice follows
+       the system preference; default is light. dashboard.js copies this to
+       <body> and syncs the theme controls on DOMContentLoaded. -->
+  <script>
+    try {
+      var __eduflowTheme = localStorage.getItem('eduflow_theme');
+      if (__eduflowTheme !== 'light' && __eduflowTheme !== 'dark') {
+        __eduflowTheme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+      }
+      document.documentElement.setAttribute('data-theme', __eduflowTheme);
+    } catch (e) { /* storage unavailable: stay on the default light theme */ }
+  </script>
   <!-- html2pdf.js for client-side PDF downloads -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
   <!-- Chart.js for proprietor dashboard analytics -->
@@ -220,9 +233,16 @@
             <button class="btn btn-secondary" id="clean-mode-toggle-btn" onclick="toggleCleanProductionMode()" style="padding: 6px 12px; font-size: 0.78rem; font-weight: 700; display: flex; align-items: center; gap: 6px; border-color: var(--accent); color: var(--accent);">
               🧹 Clean Mode (No Demo)
             </button>
-            <button class="btn btn-secondary" id="theme-toggle-btn" onclick="toggleDashboardTheme()" style="padding: 6px 12px; font-size: 0.78rem; font-weight: 700; display: flex; align-items: center; gap: 6px;">
-              🌙 Dark Mode
-            </button>
+            <div class="theme-switch" id="theme-switch-header" role="group" aria-label="Colour theme">
+              <button type="button" data-theme-choice="light" aria-pressed="true" onclick="setDashboardTheme('light')" title="Light theme">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+                Light
+              </button>
+              <button type="button" id="theme-toggle-btn" data-theme-choice="dark" aria-pressed="false" onclick="setDashboardTheme('dark')" title="Dark theme">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                Dark
+              </button>
+            </div>
             <button class="icon-btn" onclick="alert('System notification log: 0 unread alerts.')">
               <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
             </button>
@@ -1874,28 +1894,29 @@
         </div>
 
         <!-- MASTER ACCOUNTS MANAGER & PASSWORD RESET CONSOLE -->
-        <div class="glass-card" style="padding: 24px; margin-top: 32px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 12px;">
+        <div class="glass-card accounts-card" style="margin-top: 32px;">
+          <div class="accounts-card-head">
             <div>
-              <h3 style="font-size: 1rem; font-family: var(--font-family-title); color: var(--text-main); margin: 0;">👥 Master System Accounts & Password Reset Manager</h3>
-              <p style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 2px; margin-bottom: 0;">Super-Admin authority console to inspect accounts and reset lost passwords across all tenant campuses.</p>
+              <span class="accounts-eyebrow">Super Admin</span>
+              <h3>Master System Accounts &amp; Password Reset Manager</h3>
+              <p>Super-Admin authority console to inspect accounts and reset lost passwords across all tenant campuses.</p>
             </div>
-            <div style="display: flex; gap: 8px;">
-              <button class="btn btn-primary" onclick="openAddTeacherModal()" style="font-size: 0.78rem; font-weight: 700; background: #5B4FE0;">+ Provision Staff / Teacher</button>
-              <button class="btn btn-teal" onclick="openSuperOnboardModal()" style="font-size: 0.78rem; font-weight: 700;">+ 30s Onboard New School</button>
+            <div class="accounts-head-actions">
+              <button class="btn btn-primary" onclick="openAddTeacherModal()">+ Provision Staff / Teacher</button>
+              <button class="btn btn-teal" onclick="openSuperOnboardModal()">+ Onboard New School</button>
             </div>
           </div>
 
-          <div style="overflow-x: auto;">
-            <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 0.8rem; min-width: 650px;">
+          <div class="accounts-table-wrap">
+            <table class="accounts-table">
               <thead>
-                <tr style="border-bottom: 2px solid var(--primary); font-family: var(--font-family-mono); color: var(--text-secondary);">
-                  <th style="padding: 12px 10px; width: 14%;">User ID</th>
-                  <th style="padding: 12px 10px; width: 22%;">Name / Identity</th>
-                  <th style="padding: 12px 10px; width: 18%;">Role Type</th>
-                  <th style="padding: 12px 10px; width: 20%;">Associated School</th>
-                  <th style="padding: 12px 10px; width: 16%;">Email / Login</th>
-                  <th style="padding: 12px 10px; width: 10%; text-align: right;">Master Actions</th>
+                <tr>
+                  <th style="width: 14%;">User ID</th>
+                  <th style="width: 22%;">Name / Identity</th>
+                  <th style="width: 18%;">Role Type</th>
+                  <th style="width: 20%;">Associated School</th>
+                  <th style="width: 16%;">Email / Login</th>
+                  <th style="width: 10%; text-align: right;">Master Actions</th>
                 </tr>
               </thead>
               <tbody id="master-accounts-tbody">
@@ -2287,26 +2308,41 @@
 
       <!-- SECTION 2.16: PRINCIPAL USER & STAFF MANAGEMENT PANEL -->
       <section id="sect-users" class="dashboard-panel panel-section">
-        <div class="panel-title-block">
-          <h2 class="panel-title">User & Staff Management</h2>
-          <span class="panel-subtitle">Provision new accounts for Form Masters, Teachers, and Students, assign classes and subjects, and manage active system access.</span>
+        <div class="panel-title-block" style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap;">
+          <div>
+            <h2 class="panel-title">User & Staff Management</h2>
+            <span class="panel-subtitle">Provision new accounts for Form Masters, Teachers, and Students, assign classes and subjects, and manage active system access.</span>
+          </div>
+          <div class="theme-switch theme-switch--compact" id="theme-switch-users" role="group" aria-label="Colour theme">
+            <button type="button" data-theme-choice="light" aria-pressed="true" onclick="setDashboardTheme('light')" title="Light theme">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+              Light
+            </button>
+            <button type="button" data-theme-choice="dark" aria-pressed="false" onclick="setDashboardTheme('dark')" title="Dark theme">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+              Dark
+            </button>
+          </div>
         </div>
 
         <!-- A. Account Creation & Role Assignment Form -->
-        <div class="glass-card" style="padding: 28px; margin-bottom: 32px;">
-          <h3 style="font-size: 1.1rem; color: var(--text-main); margin-bottom: 20px; font-family: var(--font-family-title); display: flex; align-items: center; gap: 8px;">
-            <span>➕ Provision New User Account</span>
-          </h3>
+        <div class="glass-card accounts-card" style="margin-bottom: 32px;">
+          <div class="accounts-card-head">
+            <div>
+              <span class="accounts-eyebrow">New Account</span>
+              <h3>Provision New User Account</h3>
+            </div>
+          </div>
 
-          <form id="principal-create-user-form" onsubmit="handlePrincipalUserCreation(event)" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px;">
-            <div class="input-group">
-              <label style="font-size: 0.75rem; font-weight: 600; color: var(--text-main); margin-bottom: 6px; display: block;">Full Name *</label>
-              <input type="text" class="form-input" id="user-full-name" placeholder="e.g., Ibrahim Hassan" required style="width: 100%;">
+          <form id="principal-create-user-form" onsubmit="handlePrincipalUserCreation(event)" class="accounts-form-grid">
+            <div class="input-group accounts-field">
+              <label for="user-full-name">Full Name *</label>
+              <input type="text" class="form-input" id="user-full-name" placeholder="e.g., Ibrahim Hassan" required>
             </div>
 
-            <div class="input-group">
-              <label style="font-size: 0.75rem; font-weight: 600; color: var(--text-main); margin-bottom: 6px; display: block;">Account Role *</label>
-              <select class="form-select" id="user-account-role" onchange="handleAccountRoleChange(this.value)" required style="width: 100%;">
+            <div class="input-group accounts-field">
+              <label for="user-account-role">Account Role *</label>
+              <select class="form-select" id="user-account-role" onchange="handleAccountRoleChange(this.value)" required>
                 <option value="">Select Role</option>
                 <option value="Teacher">Teacher</option>
                 <option value="Form Master">Form Master</option>
@@ -2315,9 +2351,9 @@
             </div>
 
             <!-- Dynamic Class/Arm Assignment Field -->
-            <div class="input-group" id="class-assignment-group" style="display: none;">
-              <label style="font-size: 0.75rem; font-weight: 600; color: var(--text-main); margin-bottom: 6px; display: block;">Class / Arm Assignment *</label>
-              <select class="form-select" id="user-class-assigned" style="width: 100%;">
+            <div class="input-group accounts-field" id="class-assignment-group" style="display: none;">
+              <label for="user-class-assigned">Class / Arm Assignment *</label>
+              <select class="form-select" id="user-class-assigned">
                 <option value="SSS 1 Science">SSS 1 Science</option>
                 <option value="SSS 2 Science">SSS 2 Science</option>
                 <option value="SSS 3">SSS 3</option>
@@ -2330,63 +2366,86 @@
             </div>
 
             <!-- Dynamic Subject Assignment Field -->
-            <div class="input-group" id="subject-assignment-group" style="display: none;">
-              <label style="font-size: 0.75rem; font-weight: 600; color: var(--text-main); margin-bottom: 6px; display: block;">Subject Assignment (Comma Separated)</label>
-              <input type="text" class="form-input" id="user-subjects-assigned" placeholder="e.g., Mathematics, Physics, Chemistry" style="width: 100%;">
+            <div class="input-group accounts-field" id="subject-assignment-group" style="display: none;">
+              <label for="user-subjects-assigned">Subject Assignment (Comma Separated)</label>
+              <input type="text" class="form-input" id="user-subjects-assigned" placeholder="e.g., Mathematics, Physics, Chemistry">
             </div>
 
             <!-- Username / ID Field with Generator Button -->
-            <div class="input-group">
-              <label style="font-size: 0.75rem; font-weight: 600; color: var(--text-main); margin-bottom: 6px; display: block;">Username / ID Number *</label>
-              <div style="display: flex; gap: 8px;">
-                <input type="text" class="form-input" id="user-username" placeholder="e.g., TCH-2026-001" required style="flex: 1;">
-                <button type="button" class="btn btn-secondary" onclick="generateAutoUsername()" style="padding: 6px 12px; font-size: 0.75rem; font-weight: 700; white-space: nowrap;">⚡ Auto ID</button>
+            <div class="input-group accounts-field">
+              <label for="user-username">Username / ID Number *</label>
+              <div class="accounts-input-row">
+                <input type="text" class="form-input" id="user-username" placeholder="e.g., TCH-2026-001" required>
+                <button type="button" class="btn btn-secondary" onclick="generateAutoUsername()">Auto ID</button>
               </div>
             </div>
 
             <!-- Password Field with Generator and Toggle Button -->
-            <div class="input-group">
-              <label style="font-size: 0.75rem; font-weight: 600; color: var(--text-main); margin-bottom: 6px; display: block;">Password *</label>
-              <div style="display: flex; gap: 8px;">
-                <input type="password" class="form-input" id="user-password" placeholder="Enter or generate password" required style="flex: 1;">
-                <button type="button" class="btn btn-secondary" onclick="generateSecurePassword()" style="padding: 6px 12px; font-size: 0.75rem; font-weight: 700; white-space: nowrap;">🔑 Auto Pass</button>
-                <button type="button" class="btn btn-secondary" onclick="togglePasswordVisibility()" style="padding: 6px 10px; font-size: 0.85rem;" title="Show/Hide Password">👁</button>
+            <div class="input-group accounts-field">
+              <label for="user-password">Password *</label>
+              <div class="accounts-input-row">
+                <input type="password" class="form-input" id="user-password" placeholder="Enter or generate password" oninput="updatePasswordMeter()" required>
+                <button type="button" class="btn btn-secondary" onclick="generateSecurePassword()">Auto Pass</button>
+                <button type="button" class="btn btn-secondary" onclick="togglePasswordVisibility()" title="Show/Hide Password" aria-label="Show or hide password">Show</button>
+              </div>
+              <div class="accounts-password-meter" id="password-strength-meter" aria-live="polite">
+                <div class="accounts-password-meter-track"><div class="accounts-password-meter-bar" id="password-strength-bar"></div></div>
+                <span class="accounts-password-meter-label" id="password-strength-label">Enter a password</span>
               </div>
             </div>
 
-            <div style="grid-column: 1 / -1; display: flex; justify-content: flex-end; margin-top: 12px;">
-              <button type="submit" id="create-user-submit-btn" class="btn btn-primary" style="padding: 10px 24px; font-weight: 700; font-size: 0.85rem;">🚀 Create & Activate Account</button>
+            <div class="accounts-submit-wrap">
+              <button type="submit" id="create-user-submit-btn" class="btn btn-primary">Create &amp; Activate Account</button>
             </div>
           </form>
         </div>
 
         <!-- B. Active Users & Assignments Table -->
-        <div class="glass-card" style="padding: 28px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
+        <div class="glass-card accounts-card">
+          <div class="accounts-card-head">
             <div>
-              <h3 style="font-size: 1rem; color: var(--text-main); font-family: var(--font-family-title); margin: 0;">👥 Registered Campus Users & Staff Directory</h3>
-              <p style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 4px; margin-bottom: 0;">Real-time listing of active Form Masters, Teachers, and Students provisioned by the Principal.</p>
+              <span class="accounts-eyebrow">Directory</span>
+              <h3>Registered Campus Users &amp; Staff Directory</h3>
+              <p>Real-time listing of active Form Masters, Teachers, and Students provisioned by the Principal.</p>
             </div>
 
-            <!-- Quick Filter Tabs -->
-            <div style="display: flex; gap: 6px; background: rgba(0,0,0,0.04); padding: 4px; border-radius: 8px;">
-              <button class="btn btn-secondary active-filter-tab" onclick="filterUserDirectory('all', this)" style="padding: 6px 12px; font-size: 0.75rem; font-weight: 700;">All</button>
-              <button class="btn btn-secondary" onclick="filterUserDirectory('Teacher', this)" style="padding: 6px 12px; font-size: 0.75rem; font-weight: 700;">Teachers</button>
-              <button class="btn btn-secondary" onclick="filterUserDirectory('Form Master', this)" style="padding: 6px 12px; font-size: 0.75rem; font-weight: 700;">Form Masters</button>
-              <button class="btn btn-secondary" onclick="filterUserDirectory('Student', this)" style="padding: 6px 12px; font-size: 0.75rem; font-weight: 700;">Students</button>
+            <!-- Search, sort and filters -->
+            <div class="accounts-filter-groups">
+              <div class="accounts-search-row">
+                <input type="search" id="user-directory-search" class="form-input accounts-search-input" placeholder="Search name, username or email" oninput="filterUserDirectorySearch(this.value)" aria-label="Search users">
+                <select id="user-directory-sort" class="form-select accounts-sort-select" onchange="sortUserDirectory(this.value)" aria-label="Sort users">
+                  <option value="name-asc">Name A–Z</option>
+                  <option value="name-desc">Name Z–A</option>
+                  <option value="login-newest">Last login: newest</option>
+                  <option value="login-oldest">Last login: oldest</option>
+                </select>
+              </div>
+              <div class="accounts-filter-tabs" role="group" aria-label="Filter by role">
+                <button class="btn btn-secondary active-filter-tab" onclick="filterUserDirectory('all', this)">All</button>
+                <button class="btn btn-secondary" onclick="filterUserDirectory('Teacher', this)">Teachers</button>
+                <button class="btn btn-secondary" onclick="filterUserDirectory('Form Master', this)">Form Masters</button>
+                <button class="btn btn-secondary" onclick="filterUserDirectory('Student', this)">Students</button>
+              </div>
+              <div class="accounts-filter-tabs" role="group" aria-label="Filter by status">
+                <button class="btn btn-secondary active-filter-tab" onclick="filterUserStatus('all', this)">All Statuses</button>
+                <button class="btn btn-secondary" onclick="filterUserStatus('active', this)">Active</button>
+                <button class="btn btn-secondary" onclick="filterUserStatus('suspended', this)">Suspended</button>
+              </div>
             </div>
           </div>
 
-          <div style="overflow-x: auto;">
-            <table class="super-table" style="width: 100%; border-collapse: collapse; text-align: left; font-size: 0.8rem; min-width: 750px;">
+          <div class="accounts-table-wrap">
+            <table class="super-table accounts-table">
               <thead>
-                <tr style="border-bottom: 2px solid var(--primary); font-family: var(--font-family-mono); color: var(--text-secondary);">
-                  <th style="padding: 12px 10px;">Full Name</th>
-                  <th style="padding: 12px 10px;">Role Tag</th>
-                  <th style="padding: 12px 10px;">Class / Arm</th>
-                  <th style="padding: 12px 10px;">Username / ID</th>
-                  <th style="padding: 12px 10px;">Status</th>
-                  <th style="padding: 12px 10px; text-align: right;">Actions</th>
+                <tr>
+                  <th>Full Name</th>
+                  <th>Role Tag</th>
+                  <th>Class / Arm</th>
+                  <th>Username / ID</th>
+                  <th>Status</th>
+                  <th>Last Login</th>
+                  <th>Created</th>
+                  <th style="text-align: right;">Actions</th>
                 </tr>
               </thead>
               <tbody id="principal-users-tbody">
@@ -2714,47 +2773,47 @@
 
       <!-- VISUAL CONFIRMATION CREDENTIAL SLIP MODAL -->
       <div class="modal-overlay" id="credential-slip-modal-overlay" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 2000; backdrop-filter: blur(4px); align-items: center; justify-content: center; padding: 16px;">
-        <div class="payment-modal responsive-modal" style="max-width: 480px; width: 100%; background: #ffffff; border-radius: 16px; padding: 24px; color: #1B1F3B; box-shadow: 0 20px 40px rgba(0,0,0,0.3);">
-          <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 16px;">
-            <div style="font-weight: 800; font-size: 1.1rem; color: var(--primary); display: flex; align-items: center; gap: 8px;">
-              <span>📜 Account Credential Slip</span>
+        <div class="payment-modal responsive-modal credential-slip">
+          <div class="credential-slip-head">
+            <div class="credential-slip-title">
+              <span>Account Credential Slip</span>
             </div>
-            <button onclick="closeCredentialSlipModal()" style="background: none; border: none; font-size: 1.4rem; font-weight: 700; cursor: pointer; color: #64748b;">&times;</button>
+            <button class="credential-slip-close" onclick="closeCredentialSlipModal()" aria-label="Close credential slip">&times;</button>
           </div>
 
-          <div id="credential-slip-content" style="background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 12px; padding: 20px; margin-bottom: 20px;">
+          <div id="credential-slip-content" class="credential-slip-body">
             <div style="text-align: center; margin-bottom: 16px;">
-              <h4 style="margin: 0; font-size: 1.1rem; color: #1e1e38;" id="slip-school-name">Eduflow Academy Campus</h4>
-              <p style="margin: 4px 0 0 0; font-size: 0.75rem; color: #64748b;">Official Account Provisioning Voucher</p>
+              <h4 id="slip-school-name">Eduflow Academy Campus</h4>
+              <p class="credential-slip-sub">Official Account Provisioning Voucher</p>
             </div>
 
-            <div style="display: flex; flex-direction: column; gap: 10px; font-size: 0.85rem;">
-              <div style="display: flex; justify-content: space-between;">
-                <span style="color: #64748b;">Full Name:</span>
-                <strong id="slip-full-name" style="color: #0f172a;">-</strong>
+            <div style="display: flex; flex-direction: column; font-size: 0.85rem;">
+              <div class="credential-slip-row">
+                <span>Full Name:</span>
+                <strong id="slip-full-name">-</strong>
               </div>
-              <div style="display: flex; justify-content: space-between;">
-                <span style="color: #64748b;">Account Role:</span>
-                <strong id="slip-role" style="color: #5B4FE0;">-</strong>
+              <div class="credential-slip-row">
+                <span>Account Role:</span>
+                <strong id="slip-role" class="slip-role">-</strong>
               </div>
-              <div style="display: flex; justify-content: space-between;">
-                <span style="color: #64748b;">Class / Arm:</span>
-                <strong id="slip-class" style="color: #0f172a;">-</strong>
+              <div class="credential-slip-row">
+                <span>Class / Arm:</span>
+                <strong id="slip-class">-</strong>
               </div>
-              <div style="display: flex; justify-content: space-between;">
-                <span style="color: #64748b;">Username / ID:</span>
-                <strong id="slip-username" style="color: #0d9488; font-family: var(--font-family-mono);">-</strong>
+              <div class="credential-slip-row">
+                <span>Username / ID:</span>
+                <strong id="slip-username" class="slip-username">-</strong>
               </div>
-              <div style="display: flex; justify-content: space-between;">
-                <span style="color: #64748b;">Password:</span>
-                <strong id="slip-password" style="color: #ef4444; font-family: var(--font-family-mono);">-</strong>
+              <div class="credential-slip-row">
+                <span>Password:</span>
+                <strong id="slip-password" class="slip-password">-</strong>
               </div>
             </div>
           </div>
 
-          <div style="display: flex; gap: 10px;">
-            <button class="btn btn-secondary" onclick="copyCredentialSlipDetails()" style="flex: 1; font-weight: 700; font-size: 0.8rem;">📋 Copy Details</button>
-            <button class="btn btn-primary" onclick="printCredentialSlip()" style="flex: 1; font-weight: 700; font-size: 0.8rem;">🖨 Print Slip</button>
+          <div class="credential-slip-actions">
+            <button class="btn btn-secondary" onclick="copyCredentialSlipDetails()">Copy Details</button>
+            <button class="btn btn-primary" onclick="printCredentialSlip()">Print Slip</button>
           </div>
         </div>
       </div>
@@ -3263,6 +3322,51 @@
   </div>
 
   <script src="api-config.js?v=63.0.0"></script>
+      <!-- EDIT USER MODAL -->
+      <div class="modal-overlay" id="edit-user-modal-overlay" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 2000; backdrop-filter: blur(4px); align-items: center; justify-content: center; padding: 16px;">
+        <div class="credential-slip accounts-card" style="margin: 0;">
+          <div class="credential-slip-head">
+            <h4>Edit Account</h4>
+            <button class="credential-slip-close" onclick="closeEditUserModal()" aria-label="Close">×</button>
+          </div>
+          <p class="accounts-modal-subtitle" id="edit-user-subtitle"></p>
+          <form id="edit-user-form" onsubmit="saveEditUser(event)" class="accounts-form-grid accounts-form-grid-single">
+            <input type="hidden" id="edit-user-id">
+            <div class="input-group accounts-field">
+              <label for="edit-user-role">Account Role *</label>
+              <select class="form-select" id="edit-user-role" onchange="handleEditUserRoleChange(this.value)" required>
+                <option value="Teacher">Teacher</option>
+                <option value="Form Master">Form Master</option>
+                <option value="Student">Student</option>
+                <option value="Principal">Principal</option>
+              </select>
+            </div>
+            <div class="input-group accounts-field" id="edit-class-assignment-group">
+              <label for="edit-user-class">Class / Arm Assignment *</label>
+              <select class="form-select" id="edit-user-class">
+                <option value="SSS 1 Science">SSS 1 Science</option>
+                <option value="SSS 2 Science">SSS 2 Science</option>
+                <option value="SSS 3">SSS 3</option>
+                <option value="JSS 1A">JSS 1A</option>
+                <option value="JSS 2B">JSS 2B</option>
+                <option value="JSS 3">JSS 3</option>
+                <option value="Primary 1">Primary 1</option>
+                <option value="Nursery 1">Nursery 1</option>
+                <option value="General">General</option>
+              </select>
+            </div>
+            <div class="input-group accounts-field" id="edit-subject-assignment-group">
+              <label for="edit-user-subjects">Subject Assignment (Comma Separated)</label>
+              <input type="text" class="form-input" id="edit-user-subjects" placeholder="e.g., Mathematics, Physics, Chemistry">
+            </div>
+            <div class="accounts-submit-wrap">
+              <button type="button" class="btn btn-secondary" onclick="closeEditUserModal()">Cancel</button>
+              <button type="submit" id="edit-user-submit-btn" class="btn btn-primary">Save Changes</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
   <script src="user-management.js?v=63.0.0"></script>
   <script src="bulk-import.js?v=63.0.0"></script>
   <script src="finance-module.js?v=63.0.0"></script>
