@@ -280,18 +280,8 @@ async function executeBulkStudentImport() {
       })
     });
 
-    if (response.status === 403 || response.status === 401) {
-      console.warn("Retrying bulk import via public endpoint due to HTTP status:", response.status);
-      response = await fetch('/api/principal/students/bulk-import-public', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          schoolId: currentSchoolId,
-          students: validRows
-        })
-      });
-    }
-
+    // No public fallback: the public bulk-import endpoint was removed
+    // because it allowed unauthenticated imports into any tenant.
     const data = await response.json().catch(() => ({}));
 
     if (response.ok && data.success) {
